@@ -327,10 +327,11 @@
                 <div class="modal-body">
                     <p class="small text-muted" id="devolucionInfo"></p>
                     <div class="table-responsive"><table class="table table-sm align-middle">
-                        <thead class="table-light"><tr><th>Producto</th><th class="num">Vendido</th><th class="num">Ya devuelto</th><th class="num" style="width: 130px">Devolver cant.</th><th class="num" style="width: 150px">Devolver Q</th></tr></thead>
+                        <thead class="table-light" id="devolucionHead"><tr><th>Producto</th><th class="num">Vendido</th><th class="num">Ya devuelto</th><th class="num" style="width: 130px">Devolver cant.</th><th class="num" style="width: 150px">Devolver Q</th></tr></thead>
                         <tbody id="devolucionLineas"></tbody>
                         <tfoot><tr><td colspan="4" class="text-end fw-semibold">Total a devolver</td><td class="num fw-semibold" id="devolucionTotal">Q 0.00</td></tr></tfoot>
                     </table></div>
+                    <button type="button" class="btn btn-outline-secondary btn-sm mb-3 d-none" id="devolucionAgregar"><i class="bi bi-plus-lg me-1"></i> Agregar producto</button>
                     <div class="row g-3">
                         <div class="col-md-4"><label class="form-label" for="devolucionFecha">Fecha</label><input type="date" class="form-control" id="devolucionFecha"></div>
                         <div class="col-md-8"><label class="form-label" for="devolucionMotivo">Motivo</label><input type="text" class="form-control" id="devolucionMotivo" placeholder="Ej. pieza con defecto, cambio de talla…"></div>

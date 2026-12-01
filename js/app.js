@@ -1000,14 +1000,17 @@ function refrescarDevoluciones() {
 
 // ---------------------------------------------------------------- devoluciones de un pedido
 let devolucionModal, devolucionClave = null, devolucionProductos = [];
+let devolucionSaldo = null;   // pedido de SALDO INICIAL (solo admin): { total, devuelto, disponible, tienda }
 
 function registrarDevoluciones() {
     devolucionModal = new bootstrap.Modal($('devolucionModal'));
     $('devolucionButton').addEventListener('click', () => abrirDevolucion($('envioOriginal').value));
     $('devolucionGuardar').addEventListener('click', guardarDevolucion);
+    $('devolucionAgregar').addEventListener('click', () => { $('devolucionLineas').insertAdjacentHTML('beforeend', filaDevolucionSaldo()); });
+    $('devolucionLineas').addEventListener('click', e => { if (e.target.closest('.dev-quitar')) { e.target.closest('tr').remove(); totalDevolucion(); } });
     $('devolucionLineas').addEventListener('input', e => {
         // Al cambiar la cantidad se propone el valor proporcional (se puede ajustar)
-        if (e.target.classList.contains('dev-cant')) {
+        if (e.target.classList.contains('dev-cant') && !devolucionSaldo) {
             const p = devolucionProductos[Number(e.target.dataset.i)];
             const v = e.target.closest('tr').querySelector('.dev-valor');
             v.value = num(e.target.value) > 0 && p.cantidad > 0 ? Math.min(p.valorDisp, num(e.target.value) * p.valor / p.cantidad).toFixed(2) : '';
@@ -1032,12 +1035,22 @@ function abrirDevolucion(clave) {
             sb.from('devoluciones').select('*').eq('envio', clave).order('id').then(ok),
         ]);
         devolucionClave = clave;
+        // Pedido de SALDO INICIAL: no tiene productos ni salida de inventario; solo el administrador
+        const lineasSaldo = lineas.filter(l => (l.producto || '').toUpperCase() === 'SALDO INICIAL');
+        if (lineasSaldo.length && lineasSaldo.length === lineas.length) {
+            if (!esAdmin()) { showAlert('Este pedido es un saldo inicial (sin productos ni inventario): solo un administrador puede registrarle devoluciones.', 'warning'); return; }
+            abrirDevolucionSaldo(lineas, previas);
+            return;
+        }
+        devolucionSaldo = null;
+        $('devolucionAgregar').classList.add('d-none');
+        $('devolucionHead').innerHTML = '<tr><th>Producto</th><th class="num">Vendido</th><th class="num">Ya devuelto</th><th class="num" style="width: 130px">Devolver cant.</th><th class="num" style="width: 150px">Devolver Q</th></tr>';
         const prod = {};
         lineas.filter(l => (l.producto || '').toUpperCase() !== 'SALDO INICIAL').forEach(l => {
             const x = prod[l.producto] ??= { producto: l.producto, cantidad: 0, valor: 0, devCant: 0, devValor: 0 };
             x.cantidad += num(l.cantidad); x.valor += num(l.valor_total);
         });
-        previas.forEach(d => { const x = prod[d.producto]; if (x) { x.devCant += num(d.gramos); x.devValor += num(d.valor); } });
+        previas.filter(d => !d.de_saldo_inicial).forEach(d => { const x = prod[d.producto]; if (x) { x.devCant += num(d.gramos); x.devValor += num(d.valor); } });
         devolucionProductos = Object.values(prod).map(x => ({ ...x, cantDisp: Math.max(0, x.cantidad - x.devCant), valorDisp: Math.max(0, x.valor - x.devValor) }));
         const h = lineas[0] || {};
         $('devolucionTitulo').textContent = `Devolución · pedido ${h.pedido_id || clave}`;
@@ -1061,7 +1074,61 @@ function abrirDevolucion(clave) {
     });
 }
 
+// Devolución sobre un SALDO INICIAL: el administrador elige producto, cantidad y valor
+const filaDevolucionSaldo = () => `<tr>
+    <td><select class="form-select form-select-sm dev-prod" aria-label="Producto devuelto"><option value="">Seleccione…</option>${(maestros.tipos || []).filter(t => t.activo !== false)
+        .map(t => `<option value="${esc(t.nombre)}">${esc(t.nombre)}${unidadDeTipo(t) === 'SIN' ? ' (servicio, sin inventario)' : ''}</option>`).join('')}</select></td>
+    <td><input type="number" class="form-control form-control-sm text-end dev-cant" min="0" step="0.01" aria-label="Cantidad devuelta"></td>
+    <td><input type="number" class="form-control form-control-sm text-end dev-valor" min="0" step="0.01" aria-label="Valor devuelto"></td>
+    <td class="text-end"><button type="button" class="btn btn-outline-danger btn-sm dev-quitar" title="Quitar" aria-label="Quitar producto"><i class="bi bi-x-lg"></i></button></td></tr>`;
+
+function abrirDevolucionSaldo(lineas, previas) {
+    const h = lineas[0] || {};
+    const total = lineas.reduce((t, l) => t + num(l.valor_total), 0);
+    const devuelto = previas.filter(d => d.de_saldo_inicial).reduce((t, d) => t + num(d.valor), 0);
+    devolucionSaldo = { total, devuelto, disponible: Math.max(0, total - devuelto), tienda: h.tienda };
+    devolucionProductos = [];
+    $('devolucionTitulo').textContent = `Devolución sobre saldo inicial · ${h.envio || h.pedido_id}`;
+    $('devolucionInfo').innerHTML = `${esc([h.cliente && `Cliente ${cod(h.cliente_id)} · ${h.cliente}`, h.tienda && `Tienda ${h.tienda}`].filter(Boolean).join(' · '))}<br>
+        <span class="badge text-bg-warning">Saldo inicial</span> Este pedido no tiene productos ni salida de inventario. Elija el producto devuelto:
+        la <b>cantidad entra al inventario de ${esc(h.tienda || 'la tienda')}</b> y el <b>valor se descuenta de lo que debe el cliente</b>.
+        Saldo inicial ${fmtQ(total)} · ya devuelto ${fmtQ(devuelto)} · <b>disponible ${fmtQ(devolucionSaldo.disponible)}</b>.`;
+    $('devolucionHead').innerHTML = '<tr><th>Producto</th><th class="num" style="width: 130px">Cantidad</th><th class="num" style="width: 150px">Valor Q</th><th></th></tr>';
+    $('devolucionLineas').innerHTML = filaDevolucionSaldo();
+    $('devolucionAgregar').classList.remove('d-none');
+    $('devolucionFecha').value = hoyISO();
+    $('devolucionMotivo').value = '';
+    $('devolucionAnterioresBox').classList.toggle('d-none', !previas.length);
+    $('devolucionAnteriores').innerHTML = previas.map(d => `<tr><td>${fmtFecha(d.fecha_devolucion)}</td><td>${esc(d.producto)}</td>
+        <td class="num">${fmt(d.gramos)}</td><td class="num">${fmtQ(d.valor)}</td><td class="small">${esc(d.motivo)}</td>
+        <td class="text-end"><button type="button" class="btn btn-outline-danger btn-sm dev-eliminar" data-id="${d.id}" title="Eliminar devolución"><i class="bi bi-trash"></i></button></td></tr>`).join('');
+    totalDevolucion();
+    devolucionModal.show();
+}
+
+function guardarDevolucionSaldo() {
+    const lineas = [...$('devolucionLineas').querySelectorAll('tr')].map(tr => ({
+        producto: tr.querySelector('.dev-prod').value, cantidad: num(tr.querySelector('.dev-cant').value), valor: num(tr.querySelector('.dev-valor').value),
+    })).filter(l => l.producto || l.cantidad > 0 || l.valor > 0);
+    if (!lineas.length || lineas.every(l => !(l.cantidad > 0) && !(l.valor > 0))) { showAlert('Elija el producto y escriba la cantidad o el valor devuelto.', 'warning'); return; }
+    if (lineas.some(l => !l.producto)) { showAlert('Elija el producto de cada fila.', 'warning'); return; }
+    const total = lineas.reduce((t, l) => t + l.valor, 0);
+    if (total > devolucionSaldo.disponible + 0.005) { showAlert(`El valor devuelto (${fmtQ(total)}) pasa del saldo inicial disponible (${fmtQ(devolucionSaldo.disponible)}).`, 'warning'); return; }
+    if (!$('devolucionMotivo').value.trim()) { showAlert('Escriba el motivo de la devolución.', 'warning'); $('devolucionMotivo').focus(); return; }
+    const conInv = lineas.filter(l => l.cantidad > 0 && unidadDeTipo(maestros.tipos.find(t => t.nombre === l.producto) || {}) !== 'SIN');
+    if (!confirm(`¿Registrar la devolución sobre el saldo inicial por ${fmtQ(total)}?\n\n${lineas.map(l => `• ${l.producto}: ${fmt(l.cantidad)} · ${fmtQ(l.valor)}`).join('\n')}\n\n`
+        + `${conInv.length ? `Entra al inventario de ${devolucionSaldo.tienda}: ${conInv.map(l => `${fmt(l.cantidad)} de ${l.producto}`).join(', ')}.\n` : ''}Se descuenta ${fmtQ(total)} de lo que debe el cliente.`)) return;
+    run(async () => {
+        ok(await sb.rpc('registrar_devolucion_saldo', { p_clave: devolucionClave, p_fecha: $('devolucionFecha').value || null,
+                                                        p_motivo: $('devolucionMotivo').value.trim(), p_lineas: lineas }));
+        devolucionModal.hide();
+        showAlert(`Devolución sobre saldo inicial registrada por ${fmtQ(total)}${conInv.length ? ' y la cantidad entró al inventario' : ''}.`, 'success');
+        refrescarDevoluciones();
+    });
+}
+
 function guardarDevolucion() {
+    if (devolucionSaldo) { guardarDevolucionSaldo(); return; }
     const lineas = devolucionProductos.map((p, i) => ({
         producto: p.producto,
         cantidad: num(document.querySelector(`#devolucionLineas .dev-cant[data-i="${i}"]`)?.value),
