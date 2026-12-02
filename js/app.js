@@ -1395,7 +1395,8 @@ function handlePaymentSubmit(e) {
         const filas = abonos.map(a => ({ ...comun, envio: a.envio, valor_pagado: a.valor }));
         ok(await sb.from('pagos').insert(filas));
         const detalle = abonos.map(a => `${a.envio}: ${fmtQ(a.valor)}`).join(' · ');
-        showAlert(`Pago de ${fmtQ(valor)} (${comun.metodo_pago}, ${fmtFecha(comun.fecha_pago)}) registrado a ${clientePago.nombre} → ${detalle}. Nuevo saldo: ${fmtQ(saldoClientePago - valor)}${comun.comprobante ? ' · comprobante adjuntado' : ''}`, 'success');
+        showAlert(`Pago de ${fmtQ(valor)} (${comun.metodo_pago}, ${fmtFecha(comun.fecha_pago)}) registrado a ${clientePago.nombre} → ${detalle}. Nuevo saldo: ${fmtQ(saldoClientePago - valor)}${comun.comprobante ? ' · comprobante adjuntado' : ''}`
+            + (!esAdmin() && String(comun.metodo_pago).toUpperCase() === 'EFECTIVO' ? '. El efectivo entra a su caja menor cuando el administrador lo apruebe.' : ''), 'success');
         actualizarBadgeVerificacion();
         $('paymentForm').reset();
         $('fechaPago').value = hoyISO();
@@ -2772,6 +2773,13 @@ async function cargarSolicitudesCaja(uid) {
     if (uid) q = q.eq('usuario_id', uid);
     const { data, error } = await q;
     cajaSolicitudes = error ? [] : data.filter(s => s.estado === 'PENDIENTE' || (!esAdmin() && String(s.created_at).slice(0, 10) >= hace30));
+    if (!esAdmin()) {
+        let qp = sb.from('pagos_detalle').select('*').eq('metodo_pago', 'EFECTIVO').eq('caja_aprobacion', true).gte('fecha_pago', hace30);
+        if (uid) qp = qp.eq('creado_por', uid);
+        const { data: cob } = await qp;
+        cajaSolicitudes = [...cajaSolicitudes, ...(cob || []).filter(p => !String(p.observaciones || '').startsWith('Venta en efectivo'))
+            .map(p => ({ ...pagoComoMovimiento(p), usuario: p.registrado_por }))];
+    }
     renderSolicitudesCaja();
 }
 
@@ -2781,15 +2789,15 @@ function renderSolicitudesCaja() {
     $('cajaSolCuenta').textContent = pend.length ? `${pend.length} pendiente(s) · ${fmtQ(pend.reduce((t, s) => t + num(s.valor), 0))}` : '';
     const badge = { PENDIENTE: 'text-bg-warning', APROBADO: 'text-bg-success', RECHAZADO: 'text-bg-danger' };
     $('cajaSolBody').innerHTML = cajaSolicitudes.map(s => `<tr><td>${fmtFecha(s.fecha)}</td><td>${esc(s.usuario)}</td>
-        <td><span class="badge ${s.tipo === 'ENTRADA' ? 'text-bg-success' : 'text-bg-secondary'}">${s.tipo === 'ENTRADA' ? 'Entrada' : 'Salida'}</span></td>
+        <td>${s.kind === 'pago' ? '<span class="badge text-bg-info">Cobro</span>' : `<span class="badge ${s.tipo === 'ENTRADA' ? 'text-bg-success' : 'text-bg-secondary'}">${s.tipo === 'ENTRADA' ? 'Entrada' : 'Salida'}</span>`}</td>
         <td>${esc(s.concepto)}</td><td class="small text-muted">${esc(s.observaciones)}${s.nota ? `<div class="text-danger">${esc(s.nota)}</div>` : ''}</td>
         <td class="num fw-semibold">${fmtQ(s.valor)}</td><td class="small">${esc(s.registrado_por)}</td>
         <td><span class="badge ${badge[s.estado]}">${s.estado === 'PENDIENTE' ? 'Por aprobar' : s.estado === 'APROBADO' ? 'Aprobado' : 'Rechazado'}</span></td>
-        <td class="text-end text-nowrap">${s.estado !== 'PENDIENTE' ? '' : esAdmin()
+        <td class="text-end text-nowrap">${s.estado !== 'PENDIENTE' || s.kind === 'pago' ? '' : esAdmin()
             ? `<button type="button" class="btn btn-success btn-sm caja-sol" data-id="${s.id}" data-accion="aprobar" title="Aprobar" aria-label="Aprobar movimiento"><i class="bi bi-check-lg"></i></button>
                <button type="button" class="btn btn-outline-danger btn-sm caja-sol" data-id="${s.id}" data-accion="rechazar" title="Rechazar" aria-label="Rechazar movimiento"><i class="bi bi-x-lg"></i></button>`
             : `<button type="button" class="btn btn-outline-danger btn-sm caja-sol" data-id="${s.id}" data-accion="borrar" title="Eliminar solicitud" aria-label="Eliminar solicitud"><i class="bi bi-trash"></i></button>`}</td></tr>`).join('');
-    if (esAdmin()) badgeCaja(pend.length);
+    if (esAdmin()) actualizarBadgeCaja();
 }
 
 function badgeCaja(n) {
@@ -2799,8 +2807,12 @@ function badgeCaja(n) {
 
 async function actualizarBadgeCaja() {
     if (!esAdmin()) return;
-    const { data } = await sb.from('caja_solicitudes').select('id').eq('estado', 'PENDIENTE');
-    badgeCaja((data || []).length);
+    const [{ data: m }, { data: c }] = await Promise.all([
+        sb.from('caja_solicitudes').select('id').eq('estado', 'PENDIENTE'),
+        sb.from('pagos_detalle').select('id,creado_por,observaciones').eq('metodo_pago', 'EFECTIVO').eq('caja_aprobacion', true).eq('estado_verificacion', 'PENDIENTE'),
+    ]);
+    const admins = new Set(perfiles.filter(p => p.rol === 'admin').map(p => p.id));
+    badgeCaja((m || []).length + (c || []).filter(p => !admins.has(p.creado_por) && !String(p.observaciones || '').startsWith('Venta en efectivo')).length);
 }
 
 function accionSolicitudCaja(id, accion) {
@@ -2823,16 +2835,27 @@ function accionSolicitudCaja(id, accion) {
 let apFilas = [], apSaldos = {};
 function registrarAprobacionCaja() {
     $('aprobcaja-tab').addEventListener('shown.bs.tab', cargarAprobacionCaja);
-    ['apEstado', 'apCaja', 'apDesde', 'apHasta'].forEach(id => $(id).addEventListener('change', cargarAprobacionCaja));
+    ['apEstado', 'apTipo', 'apCaja', 'apDesde', 'apHasta'].forEach(id => $(id).addEventListener('change', cargarAprobacionCaja));
     $('apActualizar').addEventListener('click', cargarAprobacionCaja);
     $('apTodos').addEventListener('change', e => { document.querySelectorAll('#apBody .ap-sel').forEach(c => c.checked = e.target.checked); apSeleccion(); });
     $('apBody').addEventListener('change', e => { if (e.target.classList.contains('ap-sel')) apSeleccion(); });
-    $('apBody').addEventListener('click', e => { const b = e.target.closest('.ap-accion'); if (b) revisarCaja([Number(b.dataset.id)], b.dataset.accion === 'aprobar'); });
+    $('apBody').addEventListener('click', e => {
+        const b = e.target.closest('.ap-accion'); if (b) revisarCaja([b.dataset.k], b.dataset.accion === 'aprobar');
+        const c = e.target.closest('.ap-comp'); if (c) verComprobanteEnPestana(c.dataset.ruta);
+    });
     $('apAprobarSel').addEventListener('click', () => revisarCaja(apSeleccionados(), true));
     $('apRechazarSel').addEventListener('click', () => revisarCaja(apSeleccionados(), false));
 }
 
-const apSeleccionados = () => [...document.querySelectorAll('#apBody .ap-sel:checked')].map(c => Number(c.dataset.id));
+const apSeleccionados = () => [...document.querySelectorAll('#apBody .ap-sel:checked')].map(c => c.dataset.k);
+const ESTADO_PAGO = { PENDIENTE: 'PENDIENTE', VALIDADO: 'APROBADO', RECHAZADO: 'RECHAZADO' };
+// Cobro en efectivo (pago) con la misma forma que un movimiento de caja
+const pagoComoMovimiento = p => ({ k: `pago:${p.id}`, kind: 'pago', id: p.id, fecha: p.fecha_pago, usuario_id: p.creado_por, usuario: p.registrado_por,
+    tienda: perfiles.find(x => x.id === p.creado_por)?.tienda || '', tipo: 'ENTRADA',
+    concepto: `Cobro en efectivo · ${p.cliente || ''}${p.envio ? ` · envío ${p.envio}` : ''}${p.boleta ? ` · boleta ${p.boleta}` : ''}`,
+    observaciones: p.observaciones, valor: p.valor_pagado, estado: ESTADO_PAGO[p.estado_verificacion] || p.estado_verificacion,
+    registrado_por: p.registrado_por, revisado_por_nombre: p.verificado_por_nombre, revisado_en: p.verificado_en, nota: p.nota_verificacion,
+    created_at: p.created_at, comprobante: p.comprobante });
 function apSeleccion() {
     const n = apSeleccionados().length;
     $('apAprobarSel').disabled = !n; $('apRechazarSel').disabled = !n;
@@ -2851,11 +2874,23 @@ function cargarAprobacionCaja() {
         if ($('apCaja').value) q = q.eq('usuario_id', $('apCaja').value);
         if ($('apDesde').value) q = q.gte('fecha', $('apDesde').value);
         if ($('apHasta').value) q = q.lte('fecha', $('apHasta').value);
-        const [filas, saldos] = await Promise.all([
-            q.then(r => { if (r.error) throw new Error(/caja_solicitudes/.test(r.error.message) ? 'Falta ejecutar el script 42 en Supabase.' : r.error.message); return r.data; }),
+        // Cobros en efectivo nuevos de vendedores (los de administradores entran directo)
+        const estPago = { PENDIENTE: 'PENDIENTE', APROBADO: 'VALIDADO', RECHAZADO: 'RECHAZADO' }[$('apEstado').value];
+        let qp = sb.from('pagos_detalle').select('*').eq('metodo_pago', 'EFECTIVO').eq('caja_aprobacion', true).order('created_at', { ascending: false });
+        if (estPago) qp = qp.eq('estado_verificacion', estPago);
+        if ($('apCaja').value) qp = qp.eq('creado_por', $('apCaja').value);
+        if ($('apDesde').value) qp = qp.gte('fecha_pago', $('apDesde').value);
+        if ($('apHasta').value) qp = qp.lte('fecha_pago', $('apHasta').value);
+        const tipo = $('apTipo').value;
+        const [filas, pagos, saldos] = await Promise.all([
+            tipo === 'pago' ? [] : q.then(r => { if (r.error) throw new Error(/caja_solicitudes/.test(r.error.message) ? 'Falta ejecutar el script 42 en Supabase.' : r.error.message); return r.data; }),
+            tipo === 'mov' ? [] : qp.then(r => { if (r.error) throw new Error(/caja_aprobacion/.test(r.error.message) ? 'Falta ejecutar el script 43 en Supabase.' : r.error.message); return r.data; }),
             sb.from('caja_menor_saldos').select('usuario_id,saldo').then(ok),
         ]);
-        apFilas = filas;
+        const admins = new Set(perfiles.filter(p => p.rol === 'admin').map(p => p.id));
+        apFilas = [...filas.map(s => ({ ...s, k: `mov:${s.id}`, kind: 'mov' })),
+                   ...pagos.filter(p => !admins.has(p.creado_por) && !(String(p.observaciones || '').startsWith('Venta en efectivo'))).map(pagoComoMovimiento)]
+            .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
         apSaldos = Object.fromEntries(saldos.map(s => [s.usuario_id, num(s.saldo)]));
         renderAprobacionCaja();
         actualizarBadgeCaja();
@@ -2874,18 +2909,18 @@ function renderAprobacionCaja() {
     const badge = { PENDIENTE: 'text-bg-warning', APROBADO: 'text-bg-success', RECHAZADO: 'text-bg-danger' };
     $('apBody').innerHTML = apFilas.map(s => { const p = s.estado === 'PENDIENTE', saldo = apSaldos[s.usuario_id] ?? 0;
         const queda = s.tipo === 'SALIDA' ? saldo - num(s.valor) : saldo + num(s.valor);
-        return `<tr><td>${p ? `<input class="form-check-input ap-sel" type="checkbox" data-id="${s.id}" aria-label="Seleccionar movimiento">` : ''}</td>
+        return `<tr><td>${p ? `<input class="form-check-input ap-sel" type="checkbox" data-k="${s.k}" aria-label="Seleccionar">` : ''}</td>
         <td>${fmtFecha(s.fecha)}<div class="small text-muted">${fmtFechaHora(s.created_at)}</div></td>
         <td class="fw-semibold">${esc(s.usuario)}<div class="small text-muted">${esc(s.tienda)}</div></td>
-        <td><span class="badge ${s.tipo === 'ENTRADA' ? 'text-bg-success' : 'text-bg-secondary'}">${s.tipo === 'ENTRADA' ? 'Entrada' : 'Salida'}</span></td>
-        <td>${esc(s.concepto)}</td><td class="small text-muted">${esc(s.observaciones)}</td>
+        <td>${s.kind === 'pago' ? '<span class="badge text-bg-info">Cobro en efectivo</span>' : `<span class="badge ${s.tipo === 'ENTRADA' ? 'text-bg-success' : 'text-bg-secondary'}">${s.tipo === 'ENTRADA' ? 'Entrada' : 'Salida'}</span>`}</td>
+        <td>${esc(s.concepto)}${s.comprobante ? ` <button type="button" class="btn btn-link btn-sm p-0 ap-comp" data-ruta="${esc(s.comprobante)}" title="Ver comprobante"><i class="bi bi-paperclip"></i></button>` : ''}</td><td class="small text-muted">${esc(s.observaciones)}</td>
         <td class="num fw-semibold">${fmtQ(s.valor)}</td>
         <td class="num">${fmtQ(saldo)}${p ? `<div class="small ${queda < -0.005 ? 'text-danger' : 'text-muted'}">queda ${fmtQ(queda)}</div>` : ''}</td>
         <td class="small">${esc(s.registrado_por)}</td>
         <td><span class="badge ${badge[s.estado]}">${p ? 'Por aprobar' : s.estado === 'APROBADO' ? 'Aprobado' : 'Rechazado'}</span>
             ${!p ? `<div class="small text-muted">${esc(s.revisado_por_nombre || '')} ${s.revisado_en ? fmtFechaHora(s.revisado_en) : ''}</div>${s.nota ? `<div class="small text-danger">${esc(s.nota)}</div>` : ''}` : ''}</td>
-        <td class="text-end text-nowrap">${p ? `<button type="button" class="btn btn-success btn-sm ap-accion" data-id="${s.id}" data-accion="aprobar" title="Aprobar" aria-label="Aprobar"><i class="bi bi-check-lg"></i></button>
-            <button type="button" class="btn btn-outline-danger btn-sm ap-accion" data-id="${s.id}" data-accion="rechazar" title="Rechazar" aria-label="Rechazar"><i class="bi bi-x-lg"></i></button>` : ''}</td></tr>`; }).join('')
+        <td class="text-end text-nowrap">${p ? `<button type="button" class="btn btn-success btn-sm ap-accion" data-k="${s.k}" data-accion="aprobar" title="Aprobar" aria-label="Aprobar"><i class="bi bi-check-lg"></i></button>
+            <button type="button" class="btn btn-outline-danger btn-sm ap-accion" data-k="${s.k}" data-accion="rechazar" title="Rechazar" aria-label="Rechazar"><i class="bi bi-x-lg"></i></button>` : ''}</td></tr>`; }).join('')
         || '<tr><td colspan="11" class="text-muted">No hay movimientos con estos filtros.</td></tr>';
     $('apCuenta').textContent = `· ${apFilas.length}`;
     $('apTodos').checked = false;
@@ -2893,19 +2928,21 @@ function renderAprobacionCaja() {
 }
 
 function revisarCaja(ids, aprobar) {
-    const lista = apFilas.filter(s => ids.includes(s.id) && s.estado === 'PENDIENTE');
+    const lista = apFilas.filter(s => ids.includes(s.k) && s.estado === 'PENDIENTE');
     if (!lista.length) return;
     const total = lista.reduce((t, s) => t + (s.tipo === 'SALIDA' ? -1 : 1) * num(s.valor), 0);
     let nota = null;
     if (aprobar) {
-        if (!confirm(`¿Aprobar ${lista.length} movimiento(s)?\n\n${lista.slice(0, 10).map(s => `• ${s.usuario}: ${s.tipo === 'SALIDA' ? 'salida' : 'entrada'} ${fmtQ(s.valor)} (${s.concepto || 'sin concepto'})`).join('\n')}${lista.length > 10 ? '\n…' : ''}\n\nEfecto neto en las cajas: ${fmtQ(total)}`)) return;
+        if (!confirm(`¿Aprobar ${lista.length} movimiento(s)?\n\n${lista.slice(0, 10).map(s => `• ${s.usuario}: ${s.kind === 'pago' ? 'cobro' : s.tipo === 'SALIDA' ? 'salida' : 'entrada'} ${fmtQ(s.valor)} (${s.concepto || 'sin concepto'})`).join('\n')}${lista.length > 10 ? '\n…' : ''}\n\nEfecto neto en las cajas: ${fmtQ(total)}`)) return;
     } else {
         nota = prompt(`Motivo del rechazo de ${lista.length} movimiento(s):`);
         if (!nota || !nota.trim()) return;
     }
     run(async () => {
         let n = 0;
-        for (const s of lista) { ok(await sb.rpc('revisar_movimiento_caja', { p_id: s.id, p_aprobar: aprobar, p_nota: nota })); n++; }
+        for (const s of lista.filter(x => x.kind === 'mov')) { ok(await sb.rpc('revisar_movimiento_caja', { p_id: s.id, p_aprobar: aprobar, p_nota: nota })); n++; }
+        const pagos = lista.filter(x => x.kind === 'pago').map(x => x.id);
+        if (pagos.length) n += ok(await sb.rpc('verificar_pagos', { p_ids: pagos, p_estado: aprobar ? 'VALIDADO' : 'RECHAZADO', p_nota: nota }));
         showAlert(aprobar ? `${n} movimiento(s) aprobado(s): ya están en la caja menor.` : `${n} movimiento(s) rechazado(s).`, 'success');
         cargarAprobacionCaja();
     });

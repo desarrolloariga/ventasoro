@@ -1739,17 +1739,19 @@
                     <div class="row g-2 align-items-end">
                       <div class="col-6 col-md-2"><label class="form-label" for="apEstado">Estado</label>
                         <select class="form-select" id="apEstado"><option value="PENDIENTE">Por aprobar</option><option value="APROBADO">Aprobados</option><option value="RECHAZADO">Rechazados</option><option value="">Todos</option></select></div>
-                      <div class="col-6 col-md-3"><label class="form-label" for="apCaja">Caja de</label><select class="form-select" id="apCaja"><option value="">Todas las cajas</option></select></div>
+                      <div class="col-6 col-md-2"><label class="form-label" for="apTipo">Tipo</label>
+                        <select class="form-select" id="apTipo"><option value="">Todo</option><option value="mov">Movimientos de caja</option><option value="pago">Cobros en efectivo</option></select></div>
+                      <div class="col-6 col-md-2"><label class="form-label" for="apCaja">Caja de</label><select class="form-select" id="apCaja"><option value="">Todas las cajas</option></select></div>
                       <div class="col-6 col-md-2"><label class="form-label" for="apDesde">Desde</label><input type="date" class="form-control" id="apDesde"></div>
                       <div class="col-6 col-md-2"><label class="form-label" for="apHasta">Hasta</label><input type="date" class="form-control" id="apHasta"></div>
-                      <div class="col-12 col-md-3"><button type="button" class="btn btn-outline-secondary w-100" id="apActualizar"><i class="bi bi-arrow-clockwise me-1"></i> Actualizar</button></div>
+                      <div class="col-12 col-md-1"><button type="button" class="btn btn-outline-secondary w-100" id="apActualizar" title="Actualizar" aria-label="Actualizar"><i class="bi bi-arrow-clockwise"></i></button></div>
                     </div>
                   </div>
                 </div>
                 <div class="row g-3 mb-3" id="apResumen"></div>
                 <div class="card">
                   <div class="card-header card-header-custom d-flex justify-content-between align-items-center flex-wrap gap-2">
-                    <span><i class="bi bi-cash-stack me-2"></i> Movimientos de efectivo registrados por los vendedores <span class="fw-normal small" id="apCuenta"></span></span>
+                    <span><i class="bi bi-cash-stack me-2"></i> Movimientos y cobros en efectivo de los vendedores <span class="fw-normal small" id="apCuenta"></span></span>
                     <div class="d-flex gap-2">
                       <button type="button" class="btn btn-success btn-sm" id="apAprobarSel" disabled><i class="bi bi-check2-all me-1"></i> Aprobar seleccionados</button>
                       <button type="button" class="btn btn-outline-danger btn-sm" id="apRechazarSel" disabled><i class="bi bi-x-lg me-1"></i> Rechazar seleccionados</button>
@@ -1763,7 +1765,7 @@
                         <tbody id="apBody"></tbody>
                       </table>
                     </div>
-                    <div class="form-text">Al aprobar, el movimiento pasa a la caja menor del vendedor y cambia su efectivo. Al rechazar se pide el motivo y el vendedor lo ve. Lo que registra un administrador entra directo y no aparece aquí.</div>
+                    <div class="form-text">Al aprobar, el movimiento o el cobro pasa a la caja menor del vendedor y cambia su efectivo. Aprobar un cobro también lo deja <b>validado</b> en Verificación de pagos (y al revés). Al rechazar se pide el motivo y el vendedor lo ve. Lo que registra un administrador entra directo y no aparece aquí.</div>
                   </div>
                 </div>
               </div>

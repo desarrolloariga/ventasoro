@@ -152,6 +152,7 @@ siguientes, porque algunos reemplazan funciones de los anteriores)
 | `40_devolucion_saldo_inicial.sql` | **Devoluciones sobre saldos iniciales** (solo admin): `registrar_devolucion_saldo` permite elegir producto, cantidad y valor en pedidos de SALDO INICIAL; la cantidad entra al inventario de la tienda y el valor baja la cuenta del cliente (sin pasar del saldo). Marca `de_saldo_inicial`. |
 | `41_ajustes_comisiones_inteligencia.sql` | **Ajustes de comisiones e Inteligencia**: escala por monto cobrado dentro de un renglón del plan por precio; supervisor por % de la meta general del equipo y bono si todo el equipo llega al 100 %; tasas preferenciales (precio mínimo por gramo por vendedor); filtro por equipo (`usuarios_alcance`, parámetro `p_equipo`); `ranking_vendedores` (top 5). |
 | `42_caja_aprobacion.sql` | **Caja menor con aprobación**: los movimientos manuales de los vendedores van a `caja_solicitudes` y solo afectan la caja cuando el administrador los aprueba (`revisar_movimiento_caja`); lo que registra el admin entra directo. |
+| `43_cobros_efectivo_aprobacion.sql` | **Cobros en efectivo con aprobación**: los cobros nuevos con método EFECTIVO registrados por vendedores entran a su caja solo cuando se aprueban (VALIDADO en la verificación de pagos); los de administradores entran directo; los cobros anteriores no cambian (`pagos.caja_aprobacion`). |
 
 ## Despliegue en Vercel
 
