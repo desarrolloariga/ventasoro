@@ -493,6 +493,7 @@ function registrarEventos() {
     registrarProductos();
     registrarInventarioFisico();
     registrarPlanes();
+    registrarAprobacionCaja();
     registrarVerificacion();
     registrarCuadre();
     $('usuarioForm').addEventListener('submit', agregarUsuario);
@@ -2792,8 +2793,8 @@ function renderSolicitudesCaja() {
 }
 
 function badgeCaja(n) {
-    $('badgeCajaMenu').textContent = n || '';
-    $('badgeCajaMenu').classList.toggle('d-none', !n);
+    $('badgeAprobMenu').textContent = n || '';
+    $('badgeAprobMenu').classList.toggle('d-none', !n);
 }
 
 async function actualizarBadgeCaja() {
@@ -2815,6 +2816,98 @@ function accionSolicitudCaja(id, accion) {
         else ok(await sb.rpc('revisar_movimiento_caja', { p_id: id, p_aprobar: accion === 'aprobar', p_nota: nota }));
         showAlert(accion === 'aprobar' ? `Aprobado: ${desc}` : accion === 'rechazar' ? 'Movimiento rechazado' : 'Solicitud eliminada', 'success');
         loadCaja();
+    });
+}
+
+// ---- Módulo del administrador: aprobar movimientos de efectivo de los vendedores
+let apFilas = [], apSaldos = {};
+function registrarAprobacionCaja() {
+    $('aprobcaja-tab').addEventListener('shown.bs.tab', cargarAprobacionCaja);
+    ['apEstado', 'apCaja', 'apDesde', 'apHasta'].forEach(id => $(id).addEventListener('change', cargarAprobacionCaja));
+    $('apActualizar').addEventListener('click', cargarAprobacionCaja);
+    $('apTodos').addEventListener('change', e => { document.querySelectorAll('#apBody .ap-sel').forEach(c => c.checked = e.target.checked); apSeleccion(); });
+    $('apBody').addEventListener('change', e => { if (e.target.classList.contains('ap-sel')) apSeleccion(); });
+    $('apBody').addEventListener('click', e => { const b = e.target.closest('.ap-accion'); if (b) revisarCaja([Number(b.dataset.id)], b.dataset.accion === 'aprobar'); });
+    $('apAprobarSel').addEventListener('click', () => revisarCaja(apSeleccionados(), true));
+    $('apRechazarSel').addEventListener('click', () => revisarCaja(apSeleccionados(), false));
+}
+
+const apSeleccionados = () => [...document.querySelectorAll('#apBody .ap-sel:checked')].map(c => Number(c.dataset.id));
+function apSeleccion() {
+    const n = apSeleccionados().length;
+    $('apAprobarSel').disabled = !n; $('apRechazarSel').disabled = !n;
+    $('apAprobarSel').innerHTML = `<i class="bi bi-check2-all me-1"></i> Aprobar seleccionados${n ? ` (${n})` : ''}`;
+}
+
+function cargarAprobacionCaja() {
+    run(async () => {
+        if (!perfiles.length) await cargarPerfiles();
+        if ($('apCaja').options.length <= 1) {
+            $('apCaja').innerHTML = '<option value="">Todas las cajas</option>' + perfiles.filter(p => p.activo && p.rol !== 'admin')
+                .map(p => `<option value="${p.id}">${esc(p.nombre || p.usuario)}</option>`).join('');
+        }
+        let q = sb.from('caja_solicitudes_detalle').select('*').order('created_at', { ascending: false });
+        if ($('apEstado').value) q = q.eq('estado', $('apEstado').value);
+        if ($('apCaja').value) q = q.eq('usuario_id', $('apCaja').value);
+        if ($('apDesde').value) q = q.gte('fecha', $('apDesde').value);
+        if ($('apHasta').value) q = q.lte('fecha', $('apHasta').value);
+        const [filas, saldos] = await Promise.all([
+            q.then(r => { if (r.error) throw new Error(/caja_solicitudes/.test(r.error.message) ? 'Falta ejecutar el script 42 en Supabase.' : r.error.message); return r.data; }),
+            sb.from('caja_menor_saldos').select('usuario_id,saldo').then(ok),
+        ]);
+        apFilas = filas;
+        apSaldos = Object.fromEntries(saldos.map(s => [s.usuario_id, num(s.saldo)]));
+        renderAprobacionCaja();
+        actualizarBadgeCaja();
+    });
+}
+
+function renderAprobacionCaja() {
+    const pend = apFilas.filter(s => s.estado === 'PENDIENTE');
+    const suma = (l, t) => l.filter(s => s.tipo === t).reduce((a, s) => a + num(s.valor), 0);
+    const tarjeta = (t, v, sub, icono) => `<div class="col-6 col-lg-3"><div class="card kpi h-100"><div class="card-body py-3">
+        <div class="kpi-titulo"><i class="bi bi-${icono}"></i> ${t}</div><div class="kpi-valor">${v}</div><div class="kpi-sub">${sub}</div></div></div></div>`;
+    $('apResumen').innerHTML = tarjeta('Por aprobar', pend.length, `${new Set(pend.map(s => s.usuario_id)).size} caja(s)`, 'hourglass-split')
+        + tarjeta('Salidas por aprobar', fmtQ(suma(pend, 'SALIDA')), 'rebajan la caja al aprobar', 'arrow-up-circle')
+        + tarjeta('Entradas por aprobar', fmtQ(suma(pend, 'ENTRADA')), 'suman a la caja al aprobar', 'arrow-down-circle')
+        + tarjeta('En la lista', apFilas.length, $('apEstado').selectedOptions[0].textContent.toLowerCase(), 'list-check');
+    const badge = { PENDIENTE: 'text-bg-warning', APROBADO: 'text-bg-success', RECHAZADO: 'text-bg-danger' };
+    $('apBody').innerHTML = apFilas.map(s => { const p = s.estado === 'PENDIENTE', saldo = apSaldos[s.usuario_id] ?? 0;
+        const queda = s.tipo === 'SALIDA' ? saldo - num(s.valor) : saldo + num(s.valor);
+        return `<tr><td>${p ? `<input class="form-check-input ap-sel" type="checkbox" data-id="${s.id}" aria-label="Seleccionar movimiento">` : ''}</td>
+        <td>${fmtFecha(s.fecha)}<div class="small text-muted">${fmtFechaHora(s.created_at)}</div></td>
+        <td class="fw-semibold">${esc(s.usuario)}<div class="small text-muted">${esc(s.tienda)}</div></td>
+        <td><span class="badge ${s.tipo === 'ENTRADA' ? 'text-bg-success' : 'text-bg-secondary'}">${s.tipo === 'ENTRADA' ? 'Entrada' : 'Salida'}</span></td>
+        <td>${esc(s.concepto)}</td><td class="small text-muted">${esc(s.observaciones)}</td>
+        <td class="num fw-semibold">${fmtQ(s.valor)}</td>
+        <td class="num">${fmtQ(saldo)}${p ? `<div class="small ${queda < -0.005 ? 'text-danger' : 'text-muted'}">queda ${fmtQ(queda)}</div>` : ''}</td>
+        <td class="small">${esc(s.registrado_por)}</td>
+        <td><span class="badge ${badge[s.estado]}">${p ? 'Por aprobar' : s.estado === 'APROBADO' ? 'Aprobado' : 'Rechazado'}</span>
+            ${!p ? `<div class="small text-muted">${esc(s.revisado_por_nombre || '')} ${s.revisado_en ? fmtFechaHora(s.revisado_en) : ''}</div>${s.nota ? `<div class="small text-danger">${esc(s.nota)}</div>` : ''}` : ''}</td>
+        <td class="text-end text-nowrap">${p ? `<button type="button" class="btn btn-success btn-sm ap-accion" data-id="${s.id}" data-accion="aprobar" title="Aprobar" aria-label="Aprobar"><i class="bi bi-check-lg"></i></button>
+            <button type="button" class="btn btn-outline-danger btn-sm ap-accion" data-id="${s.id}" data-accion="rechazar" title="Rechazar" aria-label="Rechazar"><i class="bi bi-x-lg"></i></button>` : ''}</td></tr>`; }).join('')
+        || '<tr><td colspan="11" class="text-muted">No hay movimientos con estos filtros.</td></tr>';
+    $('apCuenta').textContent = `· ${apFilas.length}`;
+    $('apTodos').checked = false;
+    apSeleccion();
+}
+
+function revisarCaja(ids, aprobar) {
+    const lista = apFilas.filter(s => ids.includes(s.id) && s.estado === 'PENDIENTE');
+    if (!lista.length) return;
+    const total = lista.reduce((t, s) => t + (s.tipo === 'SALIDA' ? -1 : 1) * num(s.valor), 0);
+    let nota = null;
+    if (aprobar) {
+        if (!confirm(`¿Aprobar ${lista.length} movimiento(s)?\n\n${lista.slice(0, 10).map(s => `• ${s.usuario}: ${s.tipo === 'SALIDA' ? 'salida' : 'entrada'} ${fmtQ(s.valor)} (${s.concepto || 'sin concepto'})`).join('\n')}${lista.length > 10 ? '\n…' : ''}\n\nEfecto neto en las cajas: ${fmtQ(total)}`)) return;
+    } else {
+        nota = prompt(`Motivo del rechazo de ${lista.length} movimiento(s):`);
+        if (!nota || !nota.trim()) return;
+    }
+    run(async () => {
+        let n = 0;
+        for (const s of lista) { ok(await sb.rpc('revisar_movimiento_caja', { p_id: s.id, p_aprobar: aprobar, p_nota: nota })); n++; }
+        showAlert(aprobar ? `${n} movimiento(s) aprobado(s): ya están en la caja menor.` : `${n} movimiento(s) rechazado(s).`, 'success');
+        cargarAprobacionCaja();
     });
 }
 

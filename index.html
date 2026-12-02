@@ -441,7 +441,7 @@
               </div>
               <div class="menu-grupo">
                 <button type="button" class="menu-rotulo" aria-expanded="true" data-grupo="ADMINISTRACIÓN"><span>ADMINISTRACIÓN</span><i class="bi bi-chevron-down"></i></button>
-                <button class="nav-link menu-item" id="maestros-tab" data-bs-toggle="tab" data-bs-target="#maestros" type="button" role="tab" data-titulo="Maestros" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-sliders"></i><span class="menu-texto">Maestros</span></button><button class="nav-link menu-item" id="productos-tab" data-bs-toggle="tab" data-bs-target="#productos" type="button" role="tab" data-titulo="Productos" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-gem"></i><span class="menu-texto">Productos</span></button><button class="nav-link menu-item solo-admin d-none" id="usuarios-tab" data-bs-toggle="tab" data-bs-target="#usuarios" type="button" role="tab" data-titulo="Usuarios" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-person-gear"></i><span class="menu-texto">Usuarios</span></button><button class="nav-link menu-item solo-admin d-none" id="jerarquias-tab" data-bs-toggle="tab" data-bs-target="#jerarquias" type="button" role="tab" data-titulo="Jerarquías" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-diagram-3"></i><span class="menu-texto">Jerarquías</span></button><button class="nav-link menu-item solo-admin d-none" id="verificacion-tab" data-bs-toggle="tab" data-bs-target="#verificacion" type="button" role="tab" data-titulo="Verificación de pagos" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-patch-check"></i><span class="menu-texto">Verificación de pagos</span><span class="menu-insignia d-none" id="badgeVerificacion"></span></button><button class="nav-link menu-item solo-admin d-none" id="datos-tab" data-bs-toggle="tab" data-bs-target="#datos" type="button" role="tab" data-titulo="Datos en bruto" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-database"></i><span class="menu-texto">Datos</span></button>
+                <button class="nav-link menu-item" id="maestros-tab" data-bs-toggle="tab" data-bs-target="#maestros" type="button" role="tab" data-titulo="Maestros" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-sliders"></i><span class="menu-texto">Maestros</span></button><button class="nav-link menu-item" id="productos-tab" data-bs-toggle="tab" data-bs-target="#productos" type="button" role="tab" data-titulo="Productos" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-gem"></i><span class="menu-texto">Productos</span></button><button class="nav-link menu-item solo-admin d-none" id="usuarios-tab" data-bs-toggle="tab" data-bs-target="#usuarios" type="button" role="tab" data-titulo="Usuarios" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-person-gear"></i><span class="menu-texto">Usuarios</span></button><button class="nav-link menu-item solo-admin d-none" id="jerarquias-tab" data-bs-toggle="tab" data-bs-target="#jerarquias" type="button" role="tab" data-titulo="Jerarquías" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-diagram-3"></i><span class="menu-texto">Jerarquías</span></button><button class="nav-link menu-item solo-admin d-none" id="verificacion-tab" data-bs-toggle="tab" data-bs-target="#verificacion" type="button" role="tab" data-titulo="Verificación de pagos" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-patch-check"></i><span class="menu-texto">Verificación de pagos</span><span class="menu-insignia d-none" id="badgeVerificacion"></span></button><button class="nav-link menu-item solo-admin d-none" id="aprobcaja-tab" data-bs-toggle="tab" data-bs-target="#aprobcaja" type="button" role="tab" data-titulo="Aprobar movimientos de efectivo" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-cash-stack"></i><span class="menu-texto">Aprobar efectivo</span><span class="menu-insignia d-none" id="badgeAprobMenu"></span></button><button class="nav-link menu-item solo-admin d-none" id="datos-tab" data-bs-toggle="tab" data-bs-target="#datos" type="button" role="tab" data-titulo="Datos en bruto" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-database"></i><span class="menu-texto">Datos</span></button>
               </div>
           </nav>
           <div class="usuario" id="userBox">
@@ -1726,6 +1726,44 @@
                   <div class="card">
                     <div class="card-header card-header-custom d-flex justify-content-between align-items-center"><span><i class="bi bi-people me-2"></i> Vendedores sin supervisor</span><span class="small" id="jerSinCuenta"></span></div>
                     <div class="card-body" id="jerSinSupervisor"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pestaña: Aprobar movimientos de efectivo (solo administradores) -->
+            <div class="tab-pane fade" id="aprobcaja" role="tabpanel">
+              <div class="mt-3">
+                <div class="card mb-3">
+                  <div class="card-body py-3">
+                    <div class="row g-2 align-items-end">
+                      <div class="col-6 col-md-2"><label class="form-label" for="apEstado">Estado</label>
+                        <select class="form-select" id="apEstado"><option value="PENDIENTE">Por aprobar</option><option value="APROBADO">Aprobados</option><option value="RECHAZADO">Rechazados</option><option value="">Todos</option></select></div>
+                      <div class="col-6 col-md-3"><label class="form-label" for="apCaja">Caja de</label><select class="form-select" id="apCaja"><option value="">Todas las cajas</option></select></div>
+                      <div class="col-6 col-md-2"><label class="form-label" for="apDesde">Desde</label><input type="date" class="form-control" id="apDesde"></div>
+                      <div class="col-6 col-md-2"><label class="form-label" for="apHasta">Hasta</label><input type="date" class="form-control" id="apHasta"></div>
+                      <div class="col-12 col-md-3"><button type="button" class="btn btn-outline-secondary w-100" id="apActualizar"><i class="bi bi-arrow-clockwise me-1"></i> Actualizar</button></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="row g-3 mb-3" id="apResumen"></div>
+                <div class="card">
+                  <div class="card-header card-header-custom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <span><i class="bi bi-cash-stack me-2"></i> Movimientos de efectivo registrados por los vendedores <span class="fw-normal small" id="apCuenta"></span></span>
+                    <div class="d-flex gap-2">
+                      <button type="button" class="btn btn-success btn-sm" id="apAprobarSel" disabled><i class="bi bi-check2-all me-1"></i> Aprobar seleccionados</button>
+                      <button type="button" class="btn btn-outline-danger btn-sm" id="apRechazarSel" disabled><i class="bi bi-x-lg me-1"></i> Rechazar seleccionados</button>
+                    </div>
+                  </div>
+                  <div class="card-body">
+                    <div class="table-responsive tabla-scroll">
+                      <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light sticky-top"><tr><th style="width: 32px"><input class="form-check-input" type="checkbox" id="apTodos" aria-label="Seleccionar todos los pendientes"></th>
+                          <th>Fecha</th><th>Caja de</th><th>Movimiento</th><th>Concepto</th><th>Observaciones</th><th class="num">Valor</th><th class="num">Efectivo hoy en esa caja</th><th>Registró</th><th>Estado</th><th></th></tr></thead>
+                        <tbody id="apBody"></tbody>
+                      </table>
+                    </div>
+                    <div class="form-text">Al aprobar, el movimiento pasa a la caja menor del vendedor y cambia su efectivo. Al rechazar se pide el motivo y el vendedor lo ve. Lo que registra un administrador entra directo y no aparece aquí.</div>
                   </div>
                 </div>
               </div>
