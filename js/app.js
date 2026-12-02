@@ -227,6 +227,7 @@ function cargarDatosIniciales() {
         $('recHasta').value = hoyISO();
         $('trasladoFecha').value = hoyISO();
         actualizarBadgeTraslados();
+        actualizarBadgeCaja();
     });
 }
 
@@ -2528,6 +2529,7 @@ function registrarCaja() {
         const tr = e.target.closest('tr[data-id]');
         if (tr) { $('cajaUsuario').value = tr.dataset.id; loadCaja(); }
     });
+    $('cajaSolBody').addEventListener('click', e => { const b = e.target.closest('.caja-sol'); if (b) accionSolicitudCaja(Number(b.dataset.id), b.dataset.accion); });
     $('cajaBody').addEventListener('click', e => {
         const b = e.target.closest('.caja-borrar');
         if (b) eliminarMovimientoCaja(Number(b.dataset.id));
@@ -2563,6 +2565,7 @@ function loadCaja() {
             fetchAll(() => { let q = sb.from('caja_menor_detalle').select('*'); if (uid) q = q.eq('usuario_id', uid); return q.order('fecha').order('id'); }),
             sb.from('cuadres_caja').select('*').order('created_at', { ascending: false }).then(r => r.error ? [] : r.data),
         ]).then(([s, m, c]) => { cajaCuadres = c; return [s, m]; });
+        await cargarSolicitudesCaja(uid);
         // Cajas que le corresponden a quien mira (las demás salen en 0 por los permisos)
         cajaSaldos = saldos.filter(s => esAdmin() ? (num(s.movimientos) > 0 || s.usuario_id === perfil.id)
             : esSupervisor() ? (s.usuario_id === perfil.id || perfiles.some(p => p.id === s.usuario_id && p.supervisor_id === perfil.id))
@@ -2634,7 +2637,7 @@ function renderCaja() {
     $('cajaHead').innerHTML = `<tr><th>Fecha</th>${todas ? '<th>Caja de</th>' : ''}<th>Movimiento</th><th>Concepto</th><th>Observaciones</th>
         <th class="num">Entrada</th><th class="num">Salida</th>${todas ? '' : '<th class="num">Saldo</th>'}<th>Registró</th><th></th></tr>`;
     $('cajaBody').innerHTML = d.map(m => {
-        const borrable = m.origen === 'MANUAL' && (esAdmin() || (m.usuario_id === perfil.id && m.creado_por === perfil.id));
+        const borrable = m.origen === 'MANUAL' && esAdmin();
         return `<tr><td>${fmtFecha(m.fecha)}</td>${todas ? `<td>${esc(m.usuario)}</td>` : ''}
             <td><span class="badge ${m.tipo === 'ENTRADA' ? 'text-bg-success' : 'text-bg-secondary'}">${m.tipo === 'ENTRADA' ? 'Entrada' : 'Salida'}</span>
                 <span class="small text-muted ms-1">${ORIGEN_CAJA[m.origen] || 'manual'}</span></td>
@@ -2646,6 +2649,7 @@ function renderCaja() {
     }).join('') || `<tr><td colspan="10" class="text-muted">Sin movimientos${desde || hasta ? ' en esas fechas' : ''}.</td></tr>`;
     $('cajaInfo').textContent = `${d.length} movimiento(s)`;
     $('cajaCuadrar').disabled = !uid;
+    $('cajaNotaAprob').classList.toggle('d-none', esAdmin());
     renderCuadresCaja();
 }
 
@@ -2662,6 +2666,16 @@ function guardarMovimientoCaja(e) {
     const actual = saldoCaja(uid);
     if (d.tipo === 'SALIDA' && d.valor > actual + 0.005
         && !confirm(`La salida (${fmtQ(d.valor)}) es mayor que el efectivo en caja (${fmtQ(actual)}). ¿Registrarla de todas formas?`)) return;
+    if (!esAdmin()) {   // el vendedor registra una solicitud: el administrador la aprueba
+        run(async () => {
+            const { usuario_id, tipo, fecha, valor, concepto, observaciones } = d;
+            ok(await sb.from('caja_solicitudes').insert({ usuario_id, tipo, fecha, valor, concepto, observaciones }));
+            showAlert(`${tipo === 'SALIDA' ? 'Salida' : 'Entrada'} de ${fmtQ(valor)} enviada al administrador para su aprobación. No afecta la caja hasta que la apruebe.`, 'info');
+            ['cajaValor', 'cajaObs', 'cajaConcepto'].forEach(id => $(id).value = '');
+            loadCaja();
+        });
+        return;
+    }
     run(async () => {
         ok(await sb.from('caja_menor').insert(d));
         showAlert(`${d.tipo === 'SALIDA' ? 'Salida' : 'Entrada'} de ${fmtQ(d.valor)} registrada en la caja de ${nombreCaja(uid)}. Efectivo en caja: ${fmtQ(actual + (d.tipo === 'SALIDA' ? -d.valor : d.valor))}`, 'success');
@@ -2747,6 +2761,61 @@ function renderCuadresCaja() {
         <td class="num ${num(c.diferencia) < -0.005 ? 'text-danger fw-semibold' : num(c.diferencia) > 0.005 ? 'text-primary fw-semibold' : ''}">${Math.abs(num(c.diferencia)) < 0.005 ? 'Cuadra' : (num(c.diferencia) > 0 ? '+' : '') + fmtQ(c.diferencia)}</td>
         <td class="small">${esc(c.observaciones)}</td><td class="small">${esc(nombreUsuario(c.creado_por) || '')}</td>
         <td class="text-end">${esAdmin() ? `<button type="button" class="btn btn-outline-danger btn-sm cuadre-anular" data-id="${c.id}" title="Anular cuadre" aria-label="Anular cuadre ${c.id}"><i class="bi bi-x-circle"></i></button>` : ''}</td></tr>`).join('');
+}
+
+// ---- Solicitudes de caja: los vendedores registran, el administrador aprueba
+let cajaSolicitudes = [];
+async function cargarSolicitudesCaja(uid) {
+    const hace30 = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+    let q = sb.from('caja_solicitudes_detalle').select('*').order('created_at', { ascending: false });
+    if (uid) q = q.eq('usuario_id', uid);
+    const { data, error } = await q;
+    cajaSolicitudes = error ? [] : data.filter(s => s.estado === 'PENDIENTE' || (!esAdmin() && String(s.created_at).slice(0, 10) >= hace30));
+    renderSolicitudesCaja();
+}
+
+function renderSolicitudesCaja() {
+    const pend = cajaSolicitudes.filter(s => s.estado === 'PENDIENTE');
+    $('cajaSolBox').classList.toggle('d-none', !cajaSolicitudes.length);
+    $('cajaSolCuenta').textContent = pend.length ? `${pend.length} pendiente(s) · ${fmtQ(pend.reduce((t, s) => t + num(s.valor), 0))}` : '';
+    const badge = { PENDIENTE: 'text-bg-warning', APROBADO: 'text-bg-success', RECHAZADO: 'text-bg-danger' };
+    $('cajaSolBody').innerHTML = cajaSolicitudes.map(s => `<tr><td>${fmtFecha(s.fecha)}</td><td>${esc(s.usuario)}</td>
+        <td><span class="badge ${s.tipo === 'ENTRADA' ? 'text-bg-success' : 'text-bg-secondary'}">${s.tipo === 'ENTRADA' ? 'Entrada' : 'Salida'}</span></td>
+        <td>${esc(s.concepto)}</td><td class="small text-muted">${esc(s.observaciones)}${s.nota ? `<div class="text-danger">${esc(s.nota)}</div>` : ''}</td>
+        <td class="num fw-semibold">${fmtQ(s.valor)}</td><td class="small">${esc(s.registrado_por)}</td>
+        <td><span class="badge ${badge[s.estado]}">${s.estado === 'PENDIENTE' ? 'Por aprobar' : s.estado === 'APROBADO' ? 'Aprobado' : 'Rechazado'}</span></td>
+        <td class="text-end text-nowrap">${s.estado !== 'PENDIENTE' ? '' : esAdmin()
+            ? `<button type="button" class="btn btn-success btn-sm caja-sol" data-id="${s.id}" data-accion="aprobar" title="Aprobar" aria-label="Aprobar movimiento"><i class="bi bi-check-lg"></i></button>
+               <button type="button" class="btn btn-outline-danger btn-sm caja-sol" data-id="${s.id}" data-accion="rechazar" title="Rechazar" aria-label="Rechazar movimiento"><i class="bi bi-x-lg"></i></button>`
+            : `<button type="button" class="btn btn-outline-danger btn-sm caja-sol" data-id="${s.id}" data-accion="borrar" title="Eliminar solicitud" aria-label="Eliminar solicitud"><i class="bi bi-trash"></i></button>`}</td></tr>`).join('');
+    if (esAdmin()) badgeCaja(pend.length);
+}
+
+function badgeCaja(n) {
+    $('badgeCajaMenu').textContent = n || '';
+    $('badgeCajaMenu').classList.toggle('d-none', !n);
+}
+
+async function actualizarBadgeCaja() {
+    if (!esAdmin()) return;
+    const { data } = await sb.from('caja_solicitudes').select('id').eq('estado', 'PENDIENTE');
+    badgeCaja((data || []).length);
+}
+
+function accionSolicitudCaja(id, accion) {
+    const s = cajaSolicitudes.find(x => x.id === id);
+    if (!s) return;
+    const desc = `${s.tipo === 'ENTRADA' ? 'entrada' : 'salida'} de ${fmtQ(s.valor)} en la caja de ${s.usuario} (${s.concepto || 'sin concepto'})`;
+    let nota = null;
+    if (accion === 'aprobar' && !confirm(`¿Aprobar la ${desc}?\n\nEl movimiento pasa a la caja.`)) return;
+    if (accion === 'rechazar') { nota = prompt(`Motivo del rechazo de la ${desc}:`); if (!nota || !nota.trim()) return; }
+    if (accion === 'borrar' && !confirm(`¿Eliminar su solicitud de ${desc}?`)) return;
+    run(async () => {
+        if (accion === 'borrar') ok(await sb.from('caja_solicitudes').delete().eq('id', id));
+        else ok(await sb.rpc('revisar_movimiento_caja', { p_id: id, p_aprobar: accion === 'aprobar', p_nota: nota }));
+        showAlert(accion === 'aprobar' ? `Aprobado: ${desc}` : accion === 'rechazar' ? 'Movimiento rechazado' : 'Solicitud eliminada', 'success');
+        loadCaja();
+    });
 }
 
 // Liquidar: salida por todo el efectivo de la caja (se confirma al guardar)

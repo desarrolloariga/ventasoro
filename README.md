@@ -151,6 +151,7 @@ siguientes, porque algunos reemplazan funciones de los anteriores)
 | `39_comision_supervisor_y_departamentos.sql` | **Comisión de supervisor y ventas por departamento**: plan tipo SUPERVISOR (convive con el plan individual): % sobre lo cobrado por su equipo (Jerarquías y Maestros) por rangos de monto. `ventas_por_departamento` para el mapa de Inteligencia (une Mazatenango → Suchitepéquez y Cobán → Alta Verapaz). |
 | `40_devolucion_saldo_inicial.sql` | **Devoluciones sobre saldos iniciales** (solo admin): `registrar_devolucion_saldo` permite elegir producto, cantidad y valor en pedidos de SALDO INICIAL; la cantidad entra al inventario de la tienda y el valor baja la cuenta del cliente (sin pasar del saldo). Marca `de_saldo_inicial`. |
 | `41_ajustes_comisiones_inteligencia.sql` | **Ajustes de comisiones e Inteligencia**: escala por monto cobrado dentro de un renglón del plan por precio; supervisor por % de la meta general del equipo y bono si todo el equipo llega al 100 %; tasas preferenciales (precio mínimo por gramo por vendedor); filtro por equipo (`usuarios_alcance`, parámetro `p_equipo`); `ranking_vendedores` (top 5). |
+| `42_caja_aprobacion.sql` | **Caja menor con aprobación**: los movimientos manuales de los vendedores van a `caja_solicitudes` y solo afectan la caja cuando el administrador los aprueba (`revisar_movimiento_caja`); lo que registra el admin entra directo. |
 
 ## Despliegue en Vercel
 

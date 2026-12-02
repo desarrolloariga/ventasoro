@@ -429,7 +429,7 @@
           <nav class="menu nav" role="tablist" id="menuPrincipal" aria-label="Secciones">
               <div class="menu-grupo">
                 <button type="button" class="menu-rotulo" aria-expanded="true" data-grupo="OPERACIÓN"><span>OPERACIÓN</span><i class="bi bi-chevron-down"></i></button>
-                <button class="nav-link menu-item active" id="registro-tab" data-bs-toggle="tab" data-bs-target="#registro" type="button" role="tab" data-titulo="Registrar venta" data-migaja="OPERACIÓN" aria-selected="true"><span class="rombo"></span><i class="bi bi-bag"></i><span class="menu-texto">Venta</span></button><button class="nav-link menu-item" id="busqueda-tab" data-bs-toggle="tab" data-bs-target="#busqueda" type="button" role="tab" data-titulo="Buscar pedido" data-migaja="OPERACIÓN"><span class="rombo"></span><i class="bi bi-search"></i><span class="menu-texto">Buscar pedido</span></button><button class="nav-link menu-item" id="pago-tab" data-bs-toggle="tab" data-bs-target="#pago" type="button" role="tab" data-titulo="Pagos" data-migaja="OPERACIÓN"><span class="rombo"></span><i class="bi bi-cash-coin"></i><span class="menu-texto">Pagos</span></button><button class="nav-link menu-item" id="devoluciones-tab" data-bs-toggle="tab" data-bs-target="#devoluciones" type="button" role="tab" data-titulo="Devoluciones" data-migaja="OPERACIÓN"><span class="rombo"></span><i class="bi bi-arrow-counterclockwise"></i><span class="menu-texto">Devoluciones</span></button><button class="nav-link menu-item" id="caja-tab" data-bs-toggle="tab" data-bs-target="#caja" type="button" role="tab" data-titulo="Caja menor" data-migaja="OPERACIÓN"><span class="rombo"></span><i class="bi bi-safe2"></i><span class="menu-texto">Caja menor</span></button><button class="nav-link menu-item" id="clientes-tab" data-bs-toggle="tab" data-bs-target="#clientes" type="button" role="tab" data-titulo="Clientes" data-migaja="OPERACIÓN"><span class="rombo"></span><i class="bi bi-people"></i><span class="menu-texto">Clientes</span></button>
+                <button class="nav-link menu-item active" id="registro-tab" data-bs-toggle="tab" data-bs-target="#registro" type="button" role="tab" data-titulo="Registrar venta" data-migaja="OPERACIÓN" aria-selected="true"><span class="rombo"></span><i class="bi bi-bag"></i><span class="menu-texto">Venta</span></button><button class="nav-link menu-item" id="busqueda-tab" data-bs-toggle="tab" data-bs-target="#busqueda" type="button" role="tab" data-titulo="Buscar pedido" data-migaja="OPERACIÓN"><span class="rombo"></span><i class="bi bi-search"></i><span class="menu-texto">Buscar pedido</span></button><button class="nav-link menu-item" id="pago-tab" data-bs-toggle="tab" data-bs-target="#pago" type="button" role="tab" data-titulo="Pagos" data-migaja="OPERACIÓN"><span class="rombo"></span><i class="bi bi-cash-coin"></i><span class="menu-texto">Pagos</span></button><button class="nav-link menu-item" id="devoluciones-tab" data-bs-toggle="tab" data-bs-target="#devoluciones" type="button" role="tab" data-titulo="Devoluciones" data-migaja="OPERACIÓN"><span class="rombo"></span><i class="bi bi-arrow-counterclockwise"></i><span class="menu-texto">Devoluciones</span></button><button class="nav-link menu-item" id="caja-tab" data-bs-toggle="tab" data-bs-target="#caja" type="button" role="tab" data-titulo="Caja menor" data-migaja="OPERACIÓN"><span class="rombo"></span><i class="bi bi-safe2"></i><span class="menu-texto">Caja menor</span><span class="menu-insignia d-none" id="badgeCajaMenu"></span></button><button class="nav-link menu-item" id="clientes-tab" data-bs-toggle="tab" data-bs-target="#clientes" type="button" role="tab" data-titulo="Clientes" data-migaja="OPERACIÓN"><span class="rombo"></span><i class="bi bi-people"></i><span class="menu-texto">Clientes</span></button>
               </div>
               <div class="menu-grupo">
                 <button type="button" class="menu-rotulo" aria-expanded="true" data-grupo="CONSULTAS"><span>CONSULTAS</span><i class="bi bi-chevron-down"></i></button>
@@ -630,7 +630,7 @@
                 <div class="card-header card-header-custom d-flex justify-content-between align-items-center flex-wrap gap-2">
                   <span><i class="bi bi-trophy me-2"></i> Las 5 vendedoras que más llevan <span class="fw-normal small" id="rankPeriodo"></span></span>
                   <select class="form-select form-select-sm w-auto" id="rankOrden" aria-label="Ordenar ranking por">
-                    <option value="ventas_q">Por ventas Q</option><option value="ventas_gr">Por gramos vendidos</option><option value="cobrado">Por cobrado</option>
+                    <option value="cobrado" selected>Por cobrado</option><option value="ventas_q">Por ventas Q</option><option value="ventas_gr">Por gramos vendidos</option>
                   </select>
                 </div>
                 <div class="card-body py-2"><ol class="list-unstyled mb-0" id="rankLista"></ol>
@@ -1077,6 +1077,16 @@
                     </table></div>
                   </div>
                 </div>
+                <div class="card mb-3 d-none" id="cajaSolBox">
+                  <div class="card-header card-header-custom d-flex justify-content-between align-items-center"><span><i class="bi bi-hourglass-split me-2"></i> Movimientos por aprobar</span><span class="small" id="cajaSolCuenta"></span></div>
+                  <div class="card-body">
+                    <div class="table-responsive" style="max-height: 320px; overflow-y: auto;"><table class="table table-sm table-hover align-middle mb-0">
+                      <thead class="table-light sticky-top"><tr><th>Fecha</th><th>Caja de</th><th>Movimiento</th><th>Concepto</th><th>Observaciones</th><th class="num">Valor</th><th>Registró</th><th>Estado</th><th></th></tr></thead>
+                      <tbody id="cajaSolBody"></tbody>
+                    </table></div>
+                    <div class="form-text">Los movimientos que registra un vendedor no afectan la caja hasta que el administrador los aprueba.</div>
+                  </div>
+                </div>
                 <form class="card mb-3" id="cajaForm">
                   <div class="card-header card-header-custom d-flex justify-content-between align-items-center flex-wrap gap-2">
                     <span><i class="bi bi-pencil-square me-2"></i> Registrar movimiento <span class="fw-normal text-muted" id="cajaFormDe"></span></span>
@@ -1096,7 +1106,7 @@
                       <div class="col-md-3"><label class="form-label" for="cajaObs">Observaciones</label><input type="text" class="form-control" id="cajaObs"></div>
                     </div>
                     <div class="mt-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
-                      <span class="small text-muted">Las ventas en efectivo y los cobros con método EFECTIVO (en Pagos) entran solos a la caja de quien los registra.</span>
+                      <span class="small text-muted"><span class="text-warning-emphasis d-none" id="cajaNotaAprob">Sus movimientos quedan pendientes hasta que el administrador los apruebe. </span>Las ventas en efectivo y los cobros con método EFECTIVO (en Pagos) entran solos a la caja de quien los registra.</span>
                       <button type="submit" class="btn btn-gold" id="cajaGuardar">Guardar movimiento</button>
                     </div>
                   </div>
