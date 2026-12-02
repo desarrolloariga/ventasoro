@@ -150,6 +150,7 @@ siguientes, porque algunos reemplazan funciones de los anteriores)
 | `38_comision_precio_por_venta.sql` | **Precio del gramo venta por venta**: en el plan por precio, cada venta se clasifica por su propio precio por gramo en un renglón con nombre (p. ej. Mayoreo 1.5 %, Especial 2.5 %, Detalle 3.5 %); lo cobrado de esa venta paga el % de su renglón y la comisión es la suma (gran total). |
 | `39_comision_supervisor_y_departamentos.sql` | **Comisión de supervisor y ventas por departamento**: plan tipo SUPERVISOR (convive con el plan individual): % sobre lo cobrado por su equipo (Jerarquías y Maestros) por rangos de monto. `ventas_por_departamento` para el mapa de Inteligencia (une Mazatenango → Suchitepéquez y Cobán → Alta Verapaz). |
 | `40_devolucion_saldo_inicial.sql` | **Devoluciones sobre saldos iniciales** (solo admin): `registrar_devolucion_saldo` permite elegir producto, cantidad y valor en pedidos de SALDO INICIAL; la cantidad entra al inventario de la tienda y el valor baja la cuenta del cliente (sin pasar del saldo). Marca `de_saldo_inicial`. |
+| `41_ajustes_comisiones_inteligencia.sql` | **Ajustes de comisiones e Inteligencia**: escala por monto cobrado dentro de un renglón del plan por precio; supervisor por % de la meta general del equipo y bono si todo el equipo llega al 100 %; tasas preferenciales (precio mínimo por gramo por vendedor); filtro por equipo (`usuarios_alcance`, parámetro `p_equipo`); `ranking_vendedores` (top 5). |
 
 ## Despliegue en Vercel
 

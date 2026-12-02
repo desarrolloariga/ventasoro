@@ -859,6 +859,8 @@ function handleFormSubmit(e) {
     }
     const formaPago = $('formaPago').value;
     if (formaPago === 'EFECTIVO' && !header.clienteId) { showAlert('Una venta en efectivo debe tener un cliente registrado (búsquelo o créelo).', 'warning'); return; }
+    const bajo = lineasBajoTasa(header.vendedor, productLines);
+    if (bajo.length && !confirm(`Precio por debajo de la tasa preferencial de ${header.vendedor}:\n\n${bajo.join('\n')}\n\n¿Registrar la venta de todas formas?`)) return;
     const venta = { header, productLines, summary: { envio: $('envio').value.trim(), factura: $('factura').value.trim(), formaPago } };
     const clave = $('envioOriginal').value;
 
@@ -2806,6 +2808,16 @@ const PANEL_COMISIONES = `<div class="tab-pane fade" id="maestro-panel-comisione
         <div class="form-text"><b>Plan individual</b>: meta y rangos propios de cada vendedor, programados por mes; si lo tiene, reemplaza su % fijo y los esquemas individuales (los grupales se suman). Los cambios se guardan al salir de cada campo. Con varios esquemas la comisión es la suma de cada uno (p. ej. una supervisora que también vende: SUPERVISORA RS + EJECUTIVA DE VENTA). La meta grupal aplica a los esquemas grupales; en 0 se usa la suma de las metas individuales del grupo. Sin esquemas se paga el % fijo.</div>
       </div>
     </div>
+    <div class="card mt-3">
+      <div class="card-header card-header-custom"><i class="bi bi-tag me-2"></i> Tasa preferencial (precio mínimo por gramo de oro)</div>
+      <div class="card-body">
+        <div class="table-responsive tabla-scroll"><table class="table table-sm align-middle mb-0">
+          <thead class="table-light sticky-top"><tr><th>Vendedor</th><th class="num" style="width: 220px">Precio mínimo (Q por gramo)</th><th>Última actualización</th></tr></thead>
+          <tbody id="tasasBody"></tbody>
+        </table></div>
+        <div class="form-text">Déjelo vacío para no tener tasa. El vendedor la ve en Inteligencia y al registrar una venta; si vende oro por debajo de ese precio, el sistema le avisa y pide confirmar.</div>
+      </div>
+    </div>
   </div>`;
 let esquemasComision = [], vendedorEsquemas = [];   // vendedorEsquemas: [{ vendedor, esquema_id }]
 const esquemasDe = nombre => vendedorEsquemas.filter(x => x.vendedor === nombre).map(x => esquemasComision.find(e => e.id === x.esquema_id)).filter(Boolean);
@@ -2919,17 +2931,33 @@ function equipoDe(nombre) {
     return [...new Set([...perfiles.filter(p => jefes.includes(p.supervisor_id)).map(nombreVend),
         ...maestros.vendedores.filter(v => (v.supervisor || '').toUpperCase().trim() === k).map(v => v.nombre.toUpperCase())])].filter(x => x && x !== k).sort();
 }
-const textoTramos = (tramos, tipo) => (tramos || []).map(t => `${t.nombre ? t.nombre + ' ' : ''}${tipo === 'PRECIO_GRAMO' ? fmtQ(t.desde) + '/g' : tipo === 'SUPERVISOR' ? 'equipo ' + fmtQ(t.desde) : fmtPct(t.desde)}→${fmtPct(t.pct)}`).join(' · ');
+const textoTramos = (tramos, tipo, crit) => (tramos || []).map(t => `${t.nombre ? t.nombre + ' ' : ''}${tipo === 'PRECIO_GRAMO' ? fmtQ(t.desde) + '/g' : tipo === 'SUPERVISOR' ? 'equipo ' + (crit === 'CUMPLIMIENTO' ? fmtPct(t.desde) : fmtQ(t.desde)) : fmtPct(t.desde)}→${t.escala?.length ? t.escala.map(s => `${fmtPct(s.pct)} desde ${fmtQ(s.desde)}`).join('/') : fmtPct(t.pct)}`).join(' · ');
 const porPrecio = () => $('planTipo').value === 'PRECIO_GRAMO';
 
 function registrarPlanes() {
     planModal = new bootstrap.Modal($('planModal'));
+    document.addEventListener('change', e => { if (e.target.classList?.contains('tasa-input')) guardarTasa(e.target); if (e.target.classList?.contains('meta-input')) guardarMeta(e.target); });
+    $('vendedorSelect').addEventListener('change', mostrarTasaVenta);
+    $('rankOrden').addEventListener('change', () => run(() => cargarRanking(...rangoPeriodo())));
+    $('planCrit').addEventListener('change', () => { const t = tramosForm(); tipoPlanUI(); $('planTramos').innerHTML = (t.length ? t : [{}]).map(filaTramoPlan).join(''); vistaPlan(); });
+    $('planBono').addEventListener('input', vistaPlan);
     document.addEventListener('click', e => { const b = e.target.closest('[data-plan]'); if (b) abrirPlan(b.dataset.plan); });
     $('planAgregarTramo').addEventListener('click', () => { $('planTramos').insertAdjacentHTML('beforeend', filaTramoPlan({})); vistaPlan(); });
-    $('planTramos').addEventListener('click', e => { if (e.target.closest('.plan-quitar')) { e.target.closest('tr').remove(); vistaPlan(); } });
+    $('planTramos').addEventListener('click', e => {
+        const tr = e.target.closest('tr');
+        if (e.target.closest('.plan-quitar')) { if (tr.nextElementSibling?.classList.contains('plan-escala')) tr.nextElementSibling.remove(); tr.remove(); }
+        if (e.target.closest('.plan-esc-toggle')) {
+            const esc = tr.nextElementSibling; esc.classList.toggle('d-none');
+            if (!esc.classList.contains('d-none') && !esc.querySelector('.plan-esc')) esc.querySelector('.plan-esc-lista').innerHTML = filaEscala({ desde: 0, pct: tr.querySelector('.plan-pct').value }) + filaEscala({});
+        }
+        if (e.target.closest('.plan-esc-add')) e.target.closest('td').querySelector('.plan-esc-lista').insertAdjacentHTML('beforeend', filaEscala({}));
+        if (e.target.closest('.plan-esc-quitar')) e.target.closest('.plan-esc').remove();
+        vistaPlan();
+    });
     $('planTramos').addEventListener('input', vistaPlan);
     $('planMeta').addEventListener('input', vistaPlan);
-    $('planTipo').addEventListener('change', () => { const t = tramosForm(); tipoPlanUI(); $('planTramos').innerHTML = (t.length ? t : [{}]).map(filaTramoPlan).join(''); vistaPlan(); });
+    // Al cambiar de tipo se cargan los rangos de ese tipo (o en blanco), conservando el mes elegido
+    $('planTipo').addEventListener('change', () => { const mes = $('planDesde').value; cargarPlanEnForm(null); if (mes) $('planDesde').value = mes; });
     $('planGuardar').addEventListener('click', guardarPlan);
     $('planProgramados').addEventListener('click', e => {
         const ed = e.target.closest('.plan-editar'), del = e.target.closest('.plan-eliminar');
@@ -2940,28 +2968,44 @@ function registrarPlanes() {
 
 // Cumplimiento: rangos en % de la meta. Precio por gramo: rangos en Q por gramo
 function tipoPlanUI() {
-    const pg = porPrecio(), sup = porSupervisor();
-    $('planMetaBox').classList.toggle('d-none', pg || sup);
-    $('planColDesde').textContent = pg ? 'Ventas con precio por gramo desde' : sup ? 'Si su equipo cobró en el mes desde' : 'Si cumplió desde (% de la meta)';
+    const pg = porPrecio(), sup = porSupervisor(), supCum = sup && $('planCrit').value === 'CUMPLIMIENTO';
+    $('planMetaBox').classList.toggle('d-none', pg || (sup && !supCum));
+    $('planCritBox').classList.toggle('d-none', !sup);
+    $('planBonoBox').classList.toggle('d-none', !sup);
+    $('planMetaLabel').textContent = supCum ? 'Meta general del equipo (Q) · 0 = suma de sus metas' : 'Meta mensual cobrada (Q)';
+    $('planColDesde').textContent = pg ? 'Ventas con precio por gramo desde' : supCum ? 'Si el equipo cumplió desde (% de la meta general)' : sup ? 'Si su equipo cobró en el mes desde' : 'Si cumplió desde (% de la meta)';
     $('planColNombre').classList.toggle('d-none', !pg);
     $('planColEquiv').classList.toggle('d-none', pg || sup);
 }
 
-const filaTramoPlan = t => `<tr>
+const supMonto = () => porSupervisor() && $('planCrit').value !== 'CUMPLIMIENTO';
+const filaEscala = e => `<span class="plan-esc d-inline-flex align-items-center gap-1 me-2">desde Q <input type="number" class="form-control form-control-sm text-end plan-esc-desde" style="width: 115px" min="0" step="0.01" value="${e.desde ?? ''}" aria-label="Desde monto cobrado en el renglón">
+    → <input type="number" class="form-control form-control-sm text-end plan-esc-pct" style="width: 70px" min="0" max="100" step="0.01" value="${e.pct ?? ''}" aria-label="% de comisión"> %
+    <button type="button" class="btn btn-link btn-sm text-danger p-0 plan-esc-quitar" title="Quitar" aria-label="Quitar tramo de la escala"><i class="bi bi-x"></i></button></span>`;
+const filaTramoPlan = t => `<tr class="plan-fila">
     <td class="${porPrecio() ? '' : 'd-none'}"><input type="text" class="form-control form-control-sm plan-nombre" value="${esc(t.nombre || '')}" placeholder="Ej. Mayoreo" aria-label="Nombre del renglón" style="min-width: 110px"></td>
-    <td><div class="input-group input-group-sm">${porPrecio() || porSupervisor() ? '<span class="input-group-text">Q</span>' : ''}<input type="number" class="form-control text-end plan-desde" min="0" step="0.01" value="${t.desde ?? ''}" aria-label="${porPrecio() ? 'Desde precio por gramo' : porSupervisor() ? 'Desde monto cobrado por el equipo' : 'Desde % de cumplimiento'}">${porSupervisor() ? '' : `<span class="input-group-text">${porPrecio() ? '/ g' : '%'}</span>`}</div></td>
+    <td><div class="input-group input-group-sm">${porPrecio() || supMonto() ? '<span class="input-group-text">Q</span>' : ''}<input type="number" class="form-control text-end plan-desde" min="0" step="0.01" value="${t.desde ?? ''}" aria-label="${porPrecio() ? 'Desde precio por gramo' : supMonto() ? 'Desde monto cobrado por el equipo' : 'Desde % de cumplimiento'}">${supMonto() ? '' : `<span class="input-group-text">${porPrecio() ? '/ g' : '%'}</span>`}</div></td>
     <td><div class="input-group input-group-sm"><input type="number" class="form-control text-end plan-pct" min="0" max="100" step="0.01" value="${t.pct ?? ''}" aria-label="% de comisión"><span class="input-group-text">%</span></div></td>
     <td class="small text-muted plan-equiv ${porPrecio() || porSupervisor() ? 'd-none' : ''}"></td>
-    <td class="text-end"><button type="button" class="btn btn-outline-danger btn-sm plan-quitar" title="Quitar rango" aria-label="Quitar rango"><i class="bi bi-x-lg"></i></button></td></tr>`;
+    <td class="text-end text-nowrap">${porPrecio() ? `<button type="button" class="btn btn-outline-secondary btn-sm plan-esc-toggle" title="Escala por lo cobrado en este renglón" aria-label="Escala del renglón"><i class="bi bi-bar-chart-steps"></i></button> ` : ''}<button type="button" class="btn btn-outline-danger btn-sm plan-quitar" title="Quitar rango" aria-label="Quitar rango"><i class="bi bi-x-lg"></i></button></td></tr>`
+    + (porPrecio() ? `<tr class="plan-escala ${t.escala?.length ? '' : 'd-none'}"><td colspan="5" class="pt-0">
+        <div class="d-flex flex-wrap align-items-center gap-1 ps-2 small border-start border-3 border-warning">
+          <span class="text-muted me-1">Escala por lo cobrado en este renglón en el mes:</span><span class="plan-esc-lista">${(t.escala || []).map(filaEscala).join('')}</span>
+          <button type="button" class="btn btn-link btn-sm plan-esc-add p-0">+ tramo</button></div></td></tr>` : '');
 
 function tramosForm() {
-    return [...$('planTramos').querySelectorAll('tr')].map(tr => ({ desde: tr.querySelector('.plan-desde').value, pct: tr.querySelector('.plan-pct').value, nombre: tr.querySelector('.plan-nombre')?.value.trim() || '' }))
-        .filter(t => t.desde !== '' || t.pct !== '').map(t => ({ desde: num(t.desde), pct: num(t.pct), ...(porPrecio() && t.nombre ? { nombre: t.nombre.toUpperCase() } : {}) }));
+    return [...$('planTramos').querySelectorAll('tr.plan-fila')].map(tr => {
+        const escRow = tr.nextElementSibling?.classList.contains('plan-escala') && !tr.nextElementSibling.classList.contains('d-none') ? tr.nextElementSibling : null;
+        const escala = escRow ? [...escRow.querySelectorAll('.plan-esc')].map(s => ({ desde: s.querySelector('.plan-esc-desde').value, pct: s.querySelector('.plan-esc-pct').value }))
+            .filter(s => s.desde !== '' && s.pct !== '').map(s => ({ desde: num(s.desde), pct: num(s.pct) })).sort((a, b) => a.desde - b.desde) : [];
+        return { desde: tr.querySelector('.plan-desde').value, pct: tr.querySelector('.plan-pct').value, nombre: tr.querySelector('.plan-nombre')?.value.trim() || '', escala };
+    }).filter(t => t.desde !== '' || t.pct !== '').map(t => ({ desde: num(t.desde), pct: num(t.pct), ...(porPrecio() && t.nombre ? { nombre: t.nombre.toUpperCase() } : {}),
+        ...(porPrecio() && t.escala.length ? { escala: t.escala } : {}) }));
 }
 
 function vistaPlan() {
     const meta = num($('planMeta').value);
-    $('planTramos').querySelectorAll('tr').forEach(tr => {
+    $('planTramos').querySelectorAll('tr.plan-fila').forEach(tr => {
         const d = tr.querySelector('.plan-desde').value;
         tr.querySelector('.plan-equiv').textContent = d !== '' && meta > 0 ? fmtQ(meta * num(d) / 100) : '';
     });
@@ -2971,15 +3015,24 @@ function vistaPlan() {
         const equipoTxt = eq.length ? `<div class="mt-1"><b>Su equipo (${eq.length}):</b> ${eq.map(esc).join(', ')}</div>`
             : '<div class="mt-1 text-warning">No tiene equipo asignado: asígnelo en <b>Jerarquías</b> (o el supervisor en Maestros → Comisiones).</div>';
         if (!t.length) { $('planVista').innerHTML = '<span class="text-muted">Agregue los rangos: con uno solo desde Q 0 es un % fijo del equipo (ej. desde Q 0 gana 1 %); o por montos (desde Q 0 gana 0.5 %, desde Q 100,000 gana 1 %...).</span>' + equipoTxt; return; }
+        const bono = num($('planBono').value), bonoTxt = bono > 0 ? `<div class="mt-1">Además, <b>bono de ${fmtQ(bono)}</b> si TODAS las personas de su equipo (con meta) llegan al 100 % de su meta del mes.</div>` : '';
+        if ($('planCrit').value === 'CUMPLIMIENTO') {
+            const meta = num($('planMeta').value);
+            const filas = t.map((x, i) => `<li>Si el equipo cumplió <b>desde ${fmtPct(x.desde)}</b>${t[i + 1] ? ` y menos de ${fmtPct(t[i + 1].desde)}` : ' o más'} de la meta general → gana <b>${fmtPct(x.pct)}</b> de todo lo cobrado por el equipo</li>`).join('');
+            $('planVista').innerHTML = `<div class="fw-semibold">Así queda:</div><ul class="mb-0">${filas}</ul>`
+                + `<div class="mt-1">Meta general: ${meta > 0 ? `<b>${fmtQ(meta)}</b>` : 'la suma de las metas de su equipo'}. Se suma a su comisión propia.</div>` + bonoTxt + equipoTxt;
+            return;
+        }
         const filas = t.map((x, i) => `<li>Si su equipo cobró <b>desde ${fmtQ(x.desde)}</b>${t[i + 1] ? ` y menos de ${fmtQ(t[i + 1].desde)}` : ' o más'} → gana <b>${fmtPct(x.pct)}</b> de todo lo cobrado por el equipo</li>`).join('');
         const ej = t[t.length - 1].desde > 0 ? t[t.length - 1].desde : 100000, tr = [...t].reverse().find(x => x.desde <= ej);
         $('planVista').innerHTML = `<div class="fw-semibold">Así queda:</div><ul class="mb-0">${filas}</ul>`
-            + `<div class="mt-1">Se suma a su comisión propia. Ejemplo: si su equipo cobra ${fmtQ(ej)} en el mes, gana ${fmtPct(tr?.pct || 0)} = <b>${fmtQ(ej * (tr?.pct || 0) / 100)}</b>.</div>` + equipoTxt;
+            + `<div class="mt-1">Se suma a su comisión propia. Ejemplo: si su equipo cobra ${fmtQ(ej)} en el mes, gana ${fmtPct(tr?.pct || 0)} = <b>${fmtQ(ej * (tr?.pct || 0) / 100)}</b>.</div>` + bonoTxt + equipoTxt;
         return;
     }
     if (porPrecio()) {
         if (!t.length) { $('planVista').innerHTML = '<span class="text-muted">Agregue los renglones (por ejemplo: Mayoreo desde Q 750/g gana 1.5 %, Especial desde Q 900/g gana 2.5 %, Detalle desde Q 1,000/g gana 3.5 %).</span>'; return; }
-        const filas = t.map((x, i) => `<li>${x.nombre ? `<b>${esc(x.nombre)}</b>: ` : ''}ventas a <b>${fmtQ(x.desde)}/g</b>${t[i + 1] ? ` y menos de ${fmtQ(t[i + 1].desde)}/g` : ' o más'} → lo cobrado de esas ventas gana <b>${fmtPct(x.pct)}</b></li>`).join('');
+        const filas = t.map((x, i) => `<li>${x.nombre ? `<b>${esc(x.nombre)}</b>: ` : ''}ventas a <b>${fmtQ(x.desde)}/g</b>${t[i + 1] ? ` y menos de ${fmtQ(t[i + 1].desde)}/g` : ' o más'} → lo cobrado de esas ventas gana `
+            + (x.escala?.length ? x.escala.map((s, j) => `<b>${fmtPct(s.pct)}</b> ${x.escala[j + 1] ? `si en el renglón se cobra de ${fmtQ(s.desde)} a ${fmtQ(x.escala[j + 1].desde - 0.01)}` : `si se cobra ${fmtQ(s.desde)} o más`}`).join('; ') : `<b>${fmtPct(x.pct)}</b>`) + '</li>').join('');
         $('planVista').innerHTML = `<div class="fw-semibold">Así queda:</div><ul class="mb-0">${filas}</ul>`
             + `<div class="mt-1">Cada venta se clasifica por <b>su propio</b> precio por gramo (valor del oro ÷ gramos). Lo que se cobra de esa venta en el mes paga el % de su renglón, y la comisión es la suma de los renglones.</div>`
             + (t[0].desde > 0 ? `<div class="text-warning">Lo cobrado de ventas a menos de ${fmtQ(t[0].desde)}/g (o sin oro) no paga comisión.</div>` : '');
@@ -2997,9 +3050,13 @@ function vistaPlan() {
 function cargarPlanEnForm(p) {
     $('planFormTitulo').textContent = p ? `Editar plan vigente desde ${nombreMes(String(p.desde).slice(0, 10))}` : 'Programar plan';
     $('planTipo').value = p?.tipo || $('planTipo').value || planVigente(planVendedor)?.tipo || 'CUMPLIMIENTO';
+    const refSup = planSupVigente(planVendedor);
+    $('planCrit').value = (p?.tipo === 'SUPERVISOR' ? p.criterio_sup : refSup?.criterio_sup) || 'MONTO';
+    $('planBono').value = (p?.tipo === 'SUPERVISOR' ? num(p.bono) : num(refSup?.bono)) || '';
     tipoPlanUI();
     $('planDesde').value = p ? String(p.desde).slice(0, 7) : hoyISO().slice(0, 7);
-    $('planMeta').value = p ? num(p.meta) : (planVigente(planVendedor)?.meta ?? (maestros.vendedores.find(v => v.nombre === planVendedor)?.meta_mensual || ''));
+    $('planMeta').value = p ? num(p.meta) || '' : $('planTipo').value === 'SUPERVISOR' ? (num(refSup?.meta) || '')
+        : (planVigente(planVendedor)?.meta ?? (maestros.vendedores.find(v => v.nombre === planVendedor)?.meta_mensual || ''));
     const ref = $('planTipo').value === 'SUPERVISOR' ? planSupVigente(planVendedor) : planVigente(planVendedor);
     const base = p?.tramos?.length ? p.tramos : ref?.tramos?.length && ref.tipo === $('planTipo').value ? ref.tramos : [{ desde: 0, pct: '' }];
     $('planTramos').innerHTML = base.map(filaTramoPlan).join('');
@@ -3012,7 +3069,8 @@ function renderPlanesProgramados() {
         <div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead class="table-light"><tr><th>Vigente desde</th><th>Tipo</th><th class="num">Meta cobrada</th><th>Rangos → comisión</th><th></th></tr></thead><tbody>
         ${lista.map(p => { const v = p === vig || p === planSupVigente(planVendedor); return `<tr${v ? ' class="table-warning"' : ''}><td>${nombreMes(String(p.desde).slice(0, 10))}${v ? ' <span class="badge text-bg-warning">vigente</span>' : String(p.desde).slice(0, 10) > mesActualISO() ? ' <span class="badge text-bg-info">programado</span>' : ''}</td>
             <td class="small">${p.tipo === 'PRECIO_GRAMO' ? 'Precio del gramo' : p.tipo === 'SUPERVISOR' ? 'Supervisor (equipo)' : 'Cumplimiento'}</td>
-            <td class="num">${p.tipo === 'CUMPLIMIENTO' ? fmtQ(p.meta) : '—'}</td><td class="small">${esc(textoTramos(p.tramos, p.tipo))}</td>
+            <td class="num">${p.tipo === 'CUMPLIMIENTO' || (p.tipo === 'SUPERVISOR' && p.criterio_sup === 'CUMPLIMIENTO') ? (num(p.meta) ? fmtQ(p.meta) : 'suma del equipo') : '—'}</td>
+            <td class="small">${esc(textoTramos(p.tramos, p.tipo, p.criterio_sup))}${num(p.bono) ? ` · bono ${fmtQ(p.bono)} con todo el equipo al 100 %` : ''}</td>
             <td class="text-end text-nowrap"><button type="button" class="btn btn-outline-secondary btn-sm plan-editar" data-id="${p.id}" title="Editar" aria-label="Editar plan"><i class="bi bi-pencil"></i></button>
               <button type="button" class="btn btn-outline-danger btn-sm plan-eliminar" data-id="${p.id}" title="Eliminar" aria-label="Eliminar plan"><i class="bi bi-trash"></i></button></td></tr>`; }).join('')}
         </tbody></table></div>` : '<div class="alert alert-light border small py-2">Todavía no tiene plan individual: se le paga con sus esquemas o su % fijo.</div>';
@@ -3030,7 +3088,8 @@ function abrirPlan(nombre) {
 }
 
 function guardarPlan() {
-    const mes = $('planDesde').value, tipo = $('planTipo').value, meta = tipo === 'CUMPLIMIENTO' ? num($('planMeta').value) : 0, tramos = tramosForm();
+    const mes = $('planDesde').value, tipo = $('planTipo').value, crit = $('planCrit').value, tramos = tramosForm();
+    const meta = tipo === 'CUMPLIMIENTO' || (tipo === 'SUPERVISOR' && crit === 'CUMPLIMIENTO') ? num($('planMeta').value) : 0, bono = tipo === 'SUPERVISOR' ? num($('planBono').value) : 0;
     if (!mes) { showAlert('Indique desde qué mes aplica el plan.', 'warning'); $('planDesde').focus(); return; }
     if (tipo === 'CUMPLIMIENTO' && !(meta > 0)) { showAlert('Escriba la meta mensual (sobre lo cobrado).', 'warning'); $('planMeta').focus(); return; }
     if (!tramos.length) { showAlert('Agregue al menos un rango.', 'warning'); return; }
@@ -3038,7 +3097,7 @@ function guardarPlan() {
     const existe = planesDe(planVendedor).find(p => String(p.desde).slice(0, 7) === mes && (p.tipo === 'SUPERVISOR') === (tipo === 'SUPERVISOR'));
     if (existe && !confirm(`Ya hay un plan desde ${nombreMes(mes + '-01')}. ¿Reemplazarlo?`)) return;
     run(async () => {
-        ok(await sb.rpc('guardar_plan_comision', { p_vendedor: planVendedor, p_desde: mes + '-01', p_meta: meta, p_tramos: tramos, p_tipo: tipo }));
+        ok(await sb.rpc('guardar_plan_comision', { p_vendedor: planVendedor, p_desde: mes + '-01', p_meta: meta, p_tramos: tramos, p_tipo: tipo, p_bono: bono, p_criterio: tipo === 'SUPERVISOR' ? crit : null }));
         planesComision = ok(await sb.from('planes_comision').select('*').order('desde'));
         renderPlanesProgramados(); cargarPlanEnForm(null);
         if ($('asigComisiones')) renderAsignaciones();
@@ -3069,7 +3128,7 @@ function renderAsignaciones() {
         const plan = planVigente(v.nombre), prox = planesDe(v.nombre).find(p => String(p.desde).slice(0, 10) > mesActualISO());
         return `<tr><td class="fw-semibold">${esc(v.nombre)}</td>
           <td style="min-width: 170px">${plan ? `<div class="small"><b>${plan.tipo === 'PRECIO_GRAMO' ? 'Por precio del gramo' : `Meta ${fmtQ(plan.meta)} cobrada`}</b></div><div class="small text-muted">${esc(textoTramos(plan.tramos, plan.tipo))}</div>` : '<span class="small text-muted">Sin plan</span>'}
-            ${planSupVigente(v.nombre) ? `<div class="small mt-1"><b>Supervisor:</b> <span class="text-muted">${esc(textoTramos(planSupVigente(v.nombre).tramos, 'SUPERVISOR'))}</span></div>` : ''}
+            ${planSupVigente(v.nombre) ? `<div class="small mt-1"><b>Supervisor:</b> <span class="text-muted">${esc(textoTramos(planSupVigente(v.nombre).tramos, 'SUPERVISOR', planSupVigente(v.nombre).criterio_sup))}${num(planSupVigente(v.nombre).bono) ? ` · bono ${fmtQ(planSupVigente(v.nombre).bono)}` : ''}</span></div>` : ''}
             ${prox ? `<div class="small text-info">Programado desde ${nombreMes(String(prox.desde).slice(0, 10))}</div>` : ''}
             <button type="button" class="btn btn-gold btn-sm mt-1" data-plan="${esc(v.nombre)}"><i class="bi bi-sliders me-1"></i>${plan || prox || planSupVigente(v.nombre) ? 'Ver / cambiar' : 'Configurar'}</button></td>
           <td>${esquemasComision.map(e => `<div class="form-check form-check-inline m-0 me-2">
@@ -3084,6 +3143,7 @@ function renderAsignaciones() {
           <td><input type="number" class="form-control form-control-sm text-end" style="min-width: 75px" data-asig="comision_pct" ${datos} value="${num(v.comision_pct)}" min="0" max="100" step="0.01"
               ${suyos.length || plan ? `disabled title="${plan ? 'Tiene plan individual' : 'Tiene esquemas asignados'}"` : ''} aria-label="Porcentaje fijo"></td></tr>`;
     }).join('') || '<tr><td colspan="7" class="text-muted">No hay vendedores activos.</td></tr>';
+    renderTasas();
 }
 
 function guardarAsignacion(el) {
@@ -4030,6 +4090,7 @@ async function cargarMaestros() {
     { const { data } = await sb.from('esquemas_comision').select('*').order('orden'); esquemasComision = data || []; }
     { const { data } = await sb.from('vendedor_esquemas').select('*'); vendedorEsquemas = data || []; }
     { const { data } = await sb.from('planes_comision').select('*').order('desde'); planesComision = data || []; }
+    { const { data } = await sb.from('tasas_preferenciales').select('*'); tasasPref = data || []; }
     // Usuarios vinculados a cada bodega (una bodega puede tener varios)
     const { data: usuarios } = await sb.from('perfiles').select('nombre,usuario,tienda,activo');
     usuariosPorTienda = {};
@@ -4526,9 +4587,6 @@ function loadInteligencia() {
         $('kpiAbonosCard').classList.toggle('d-none', mio);   // su "Cobrado" ya está arriba
         $('intBodega').disabled = mio && !!perfil?.tienda;
         const pMio = mio ? sb.rpc('mi_resumen', { p_desde: desde, p_hasta: hasta }).then(r => r.error ? null : r.data) : null;
-        const pCxc = cargarCuentasPorCobrar();
-        const pMapa = sb.rpc('ventas_por_departamento', { p_desde: desde, p_hasta: hasta, p_tienda: $('intBodega').value || null,
-            p_vendedor: veEquipo() ? ($('intVendedor').value || null) : (perfil?.id || null) }).then(r => { ventasDepto = r.error ? [] : r.data; });
         if (!bodegaInteligenciaLista) {   // la primera vez, el vendedor ve su bodega
             bodegaInteligenciaLista = true;
             repoblar('intBodega', maestros.tiendas.map(t => t.nombre), 'Todas las bodegas');
@@ -4537,20 +4595,35 @@ function loadInteligencia() {
                 // Admin: todos los usuarios. Supervisor: él y su equipo.
                 if (!perfiles.length) await cargarPerfiles();
                 const lista = perfiles.filter(p => p.activo && p.rol !== 'admin' && (esAdmin() || p.id === perfil.id || p.supervisor_id === perfil.id));
+                // Jerarquías: el admin puede ver el equipo completo de una supervisora
+                const sups = esAdmin() ? perfiles.filter(s => s.activo && perfiles.some(p => p.supervisor_id === s.id)) : [];
                 $('intVendedor').innerHTML = `<option value="">${esAdmin() ? 'Todos' : 'Todo mi equipo'}</option>`
-                    + lista.map(p => `<option value="${p.id}">${esc(p.nombre || p.usuario)}${p.id === perfil.id ? ' (yo)' : ''}</option>`).join('');
+                    + (sups.length ? `<optgroup label="Equipos (jerarquía)">${sups.map(s => `<option value="eq:${s.id}">Equipo de ${esc(s.nombre || s.usuario)} (${perfiles.filter(p => p.supervisor_id === s.id).length + 1})</option>`).join('')}</optgroup><optgroup label="Personas">` : '')
+                    + lista.map(p => `<option value="${p.id}">${esc(p.nombre || p.usuario)}${p.id === perfil.id ? ' (yo)' : ''}</option>`).join('')
+                    + (sups.length ? '</optgroup>' : '');
             }
         }
-        const vendedor = veEquipo() ? $('intVendedor').value : (perfil?.id || '');
+        const sel = veEquipo() ? $('intVendedor').value : '';
+        const equipo = sel.startsWith('eq:') ? sel.slice(3) : null;
+        intEquipo = equipo ? equipoPorId(equipo) : null;
+        const vendedor = equipo ? '' : veEquipo() ? sel : (perfil?.id || '');
         const tienda = $('intBodega').value || null;
+        const alcance = { ...(vendedor ? { p_vendedor: vendedor } : {}), ...(equipo ? { p_equipo: equipo } : {}) };
+        const pCxc = cargarCuentasPorCobrar();
+        const pMapa = sb.rpc('ventas_por_departamento', { p_desde: desde, p_hasta: hasta, p_tienda: tienda, ...alcance }).then(r => { ventasDepto = r.error ? [] : r.data; });
+        const pRank = cargarRanking(desde, hasta);
         [indicadores, abonosInt, resumenInt] = await Promise.all([
-            sb.rpc('indicadores_comerciales', { p_desde: desde, p_hasta: hasta, p_tienda: tienda, ...(vendedor ? { p_vendedor: vendedor } : {}) }).then(ok),
-            mio ? null : sb.rpc('abonos_periodo', { p_desde: desde, p_hasta: hasta, p_tienda: tienda, p_vendedor: vendedor || null }).then(r => r.error ? null : r.data),
+            sb.rpc('indicadores_comerciales', { p_desde: desde, p_hasta: hasta, p_tienda: tienda, ...alcance }).then(ok),
+            mio ? null : sb.rpc('abonos_periodo', { p_desde: desde, p_hasta: hasta, p_tienda: tienda, ...alcance }).then(r => r.error ? null : r.data),
             esAdmin() ? sb.rpc('resumen_admin', { p_desde: desde, p_hasta: hasta, p_tienda: tienda }).then(r => r.error ? null : r.data) : null,
         ]);
         renderInteligencia();
         renderResumenAdmin();
-        if (mio) renderMiResumen(await pMio);
+        renderMetas();
+        const datosMio = mio ? await pMio : null;
+        if (mio) renderMiResumen(datosMio);
+        renderTasaInt(datosMio);
+        await pRank;
         await pCxc;
         await pMapa;
         $('mapaAlcance').textContent = textoPeriodoInt();
@@ -4583,7 +4656,7 @@ function renderResumenAdmin() {
     const suma = (l, k) => l.reduce((t, x) => t + num(x[k]), 0);
     const neg = v => num(v) < -0.005 ? 'saldo-negativo' : '';
 
-    const v = r.vendedores || [];
+    const v = (r.vendedores || []).filter(x => !intEquipo || intEquipo.nombres.has(String(x.vendedor).toUpperCase().trim()));
     $('intVendBody').innerHTML = v.map(x => `<tr><td class="fw-semibold">${esc(x.vendedor)}${x.esquema ? `<div class="small text-muted">${esc(x.esquema)}</div>` : ''}</td>
         <td class="num">${fmtQ(x.ventas_q)}</td><td class="num">${fmtG(x.ventas_gr)}</td><td class="num">${fmtQ(x.cobrado)}</td>
         <td class="num">${num(x.contado) ? fmtQ(x.contado) : '—'}</td><td class="num fw-semibold">${fmtQ(x.comision)}</td>
@@ -4604,7 +4677,7 @@ function renderResumenAdmin() {
     $('intInvFoot').innerHTML = inv.length ? `<tr><td>Total general</td>${['inicial', 'ingresos', 'traslados_recibidos', 'traslados_enviados', 'ventas', 'otras_salidas'].map(k => c(suma(inv, k))).join('')}
         <td class="num ${neg(suma(inv, 'final'))}">${fmtG(suma(inv, 'final'))}</td></tr>` : '';
 
-    const cj = r.cajas || [];
+    const cj = (r.cajas || []).filter(x => !intEquipo || intEquipo.ids.has(x.usuario_id));
     $('intCajaBody').innerHTML = cj.map(x => `<tr><td class="fw-semibold">${esc(x.usuario)}</td><td>${esc(x.tienda)}</td>
         <td>${x.ultimo_cuadre ? fmtFecha(x.ultimo_cuadre) : '<span class="text-muted">Nunca</span>'}</td>
         <td class="num">${fmtQ(x.entradas)}</td><td class="num">${fmtQ(x.salidas)}</td><td class="num fw-semibold ${neg(x.saldo)}">${fmtQ(x.saldo)}</td></tr>`).join('')
@@ -4665,11 +4738,12 @@ let cxcFilas = [];
 async function cargarCuentasPorCobrar() {
     const env = await fetchAll(() => sb.from('cartera_detalle').select('cliente_id,cliente,envio,fecha_venta,tienda,vendedor,cartera').gt('cartera', 0.005));
     const bodega = $('intBodega').value;
-    const vend = veEquipo() && $('intVendedor').value ? perfiles.find(p => p.id === $('intVendedor').value) : null;
+    const vend = veEquipo() && $('intVendedor').value && !intEquipo ? perfiles.find(p => p.id === $('intVendedor').value) : null;
     const nomVend = vend ? norm(vend.nombre || vend.usuario) : null;
+    const duenos = intEquipo?.duenos || null;
     const hoy = new Date(hoyISO() + 'T00:00:00');
     const porCliente = {};
-    env.filter(e => (!bodega || norm(e.tienda) === norm(bodega)) && (!nomVend || norm(e.vendedor) === nomVend)).forEach(e => {
+    env.filter(e => (!bodega || norm(e.tienda) === norm(bodega)) && (!nomVend || norm(e.vendedor) === nomVend) && (!duenos || duenos.has(norm(e.vendedor)))).forEach(e => {
         const k = e.cliente_id ?? `s/c ${e.cliente}`;
         const c = porCliente[k] ??= { cliente_id: e.cliente_id, cliente: e.cliente, vendedor: e.vendedor, envios: 0, saldo: 0, antigua: null, edades: [0, 0, 0, 0] };
         const dias = e.fecha_venta ? Math.max(0, Math.round((hoy - new Date(String(e.fecha_venta).slice(0, 10) + 'T00:00:00')) / 86400000)) : 0;
@@ -4761,6 +4835,119 @@ const nombreDepto = k => window.MAPA_GT?.departamentos.find(x => x.k === claveDe
 function exportarMapa() {
     exportarExcel('Ventas_por_departamento', 'Departamentos', [...ventasDepto].sort((a, b) => num(b.ventas_q) - num(a.ventas_q)).map(d => ({
         'Departamento': nombreDepto(d.departamento), 'Ventas Q': num(d.ventas_q), 'Gramos vendidos': num(d.ventas_gr), 'Clientes': num(d.clientes), 'Pedidos': num(d.pedidos) })));
+}
+
+// ---- Tasa preferencial: precio mínimo por gramo de cada vendedor (lo pone el admin)
+let tasasPref = [];
+const tasaDe = nombre => tasasPref.find(t => (t.vendedor || '').toUpperCase().trim() === String(nombre || '').toUpperCase().trim()) || null;
+const miVendedorNombre = () => { const k = (perfil?.vendedor || perfil?.nombre || '').toUpperCase().trim(); return (maestros.vendedores || []).find(v => v.nombre.toUpperCase().trim() === k)?.nombre || null; };
+
+function renderTasas() {
+    if (!$('tasasBody')) return;
+    const vend = (maestros.vendedores || []).filter(v => v.activo !== false);
+    $('tasasBody').innerHTML = vend.map(v => { const t = tasaDe(v.nombre); return `<tr><td class="fw-semibold">${esc(v.nombre)}</td>
+        <td><div class="input-group input-group-sm"><span class="input-group-text">Q</span><input type="number" class="form-control text-end tasa-input" data-vendedor="${esc(v.nombre)}" min="0" step="0.01" value="${t ? num(t.precio_minimo) : ''}" placeholder="sin tasa" aria-label="Precio mínimo por gramo de ${esc(v.nombre)}"><span class="input-group-text">/ g</span></div></td>
+        <td class="small text-muted">${t ? fmtFecha(String(t.updated_at).slice(0, 10)) : ''}</td></tr>`; }).join('') || '<tr><td colspan="3" class="text-muted">No hay vendedores activos.</td></tr>';
+}
+
+function guardarTasa(el) {
+    const nombre = el.dataset.vendedor, precio = Math.round(num(el.value) * 100) / 100;
+    run(async () => {
+        ok(await sb.rpc('guardar_tasa_preferencial', { p_vendedor: nombre, p_precio: precio || 0 }));
+        tasasPref = ok(await sb.from('tasas_preferenciales').select('*'));
+        renderTasas();
+        showAlert(precio > 0 ? `${nombre}: tasa preferencial ${fmtQ(precio)}/g` : `${nombre}: sin tasa preferencial`, 'success');
+    });
+}
+
+// Venta: aviso de la tasa del vendedor elegido
+function mostrarTasaVenta() {
+    const t = tasaDe($('vendedorSelect').value);
+    $('tasaNota').classList.toggle('d-none', !t);
+    $('tasaNota').innerHTML = t ? `<i class="bi bi-tag me-1"></i>Tasa preferencial: precio mínimo <b>${fmtQ(t.precio_minimo)}</b> por gramo de oro.` : '';
+}
+
+// Líneas de oro vendidas por debajo de la tasa del vendedor
+function lineasBajoTasa(vendedor, lineas) {
+    const t = tasaDe(vendedor);
+    if (!t) return [];
+    return lineas.filter(l => unidadDeTipo((maestros.tipos || []).find(x => x.nombre === l.producto) || {}) === 'GRAMOS' && num(l.cantidad) > 0
+        && num(l.valorTotal) / num(l.cantidad) < num(t.precio_minimo) - 0.005)
+        .map(l => `• ${l.producto}: ${fmtQ(num(l.valorTotal) / num(l.cantidad))}/g (mínimo ${fmtQ(t.precio_minimo)}/g)`);
+}
+
+// Inteligencia: la tasa del usuario que consulta
+function renderTasaInt(mio) {
+    const nombre = mio?.vendedor || miVendedorNombre(), t = tasaDe(nombre);
+    $('intTasa').classList.toggle('d-none', !t);
+    if (!t) return;
+    const pr = mio?.precio_gramo != null ? num(mio.precio_gramo) : null;
+    $('intTasa').className = `alert ${pr === null ? 'alert-warning' : pr >= num(t.precio_minimo) ? 'alert-success' : 'alert-danger'}`;
+    $('intTasa').innerHTML = `<i class="bi bi-tag me-1"></i><b>Su tasa preferencial:</b> precio mínimo ${fmtQ(t.precio_minimo)} por gramo de oro.`
+        + (pr !== null ? ` Su precio promedio del periodo: <b>${fmtQ(pr)}/g</b> ${pr >= num(t.precio_minimo) ? '(por encima del mínimo)' : '(por debajo del mínimo)'}.` : '');
+}
+
+// ---- Ranking: las 5 que más llevan
+async function cargarRanking(desde, hasta) {
+    const { data, error } = await sb.rpc('ranking_vendedores', { p_desde: desde, p_hasta: hasta, p_orden: $('rankOrden').value, p_limite: 5 });
+    $('intRanking').classList.toggle('d-none', !!error);
+    if (error) return;
+    const medida = $('rankOrden').value, f = medida === 'ventas_gr' ? fmtG : fmtQ;
+    const medallas = ['bi-trophy-fill text-warning', 'bi-award-fill text-secondary', 'bi-award-fill', ''];
+    const fila = r => `<li class="d-flex align-items-center gap-2 py-1 border-bottom ${r.es_mio ? 'fw-semibold bg-warning-subtle rounded px-1' : ''}">
+        <span class="text-muted" style="width: 1.6rem">${r.posicion}</span>${Number(r.posicion) <= 3 ? `<i class="bi ${medallas[Number(r.posicion) - 1]}" ${Number(r.posicion) === 3 ? 'style="color:#b0703a"' : ''}></i>` : '<i class="bi bi-dot"></i>'}
+        <span class="flex-grow-1">${esc(r.vendedor)}${r.es_mio ? ' <span class="badge text-bg-warning">usted</span>' : ''}</span>
+        <span class="num">${r[medida] != null ? f(r[medida]) : ''}</span></li>`;
+    const top = data.filter(r => Number(r.posicion) <= 5), yo = data.find(r => r.es_mio && Number(r.posicion) > 5);
+    $('rankLista').innerHTML = (top.map(fila).join('') || '<li class="text-muted">Sin ventas en el periodo.</li>')
+        + (yo ? `<li class="text-muted small py-1">…</li>${fila(yo)}` : '');
+    $('rankPeriodo').textContent = textoPeriodoInt();
+}
+
+// ---- Filtro por jerarquía (equipo de una supervisora)
+let intEquipo = null;   // { id, ids: Set, nombres: Set } o null
+function equipoPorId(id) {
+    const ids = new Set([id, ...perfiles.filter(p => p.supervisor_id === id).map(p => p.id)]);
+    const ps = perfiles.filter(p => ids.has(p.id));
+    return { id, ids, nombres: new Set(ps.map(nombreVend)), duenos: new Set(ps.map(p => norm(p.nombre || p.usuario))) };
+}
+
+// ---- Metas y avance (admin): meta mensual de cada vendedora sobre lo cobrado, con su total
+function renderMetas() {
+    if (!esAdmin() || !$('metasBody')) return;
+    const r = resumenInt;
+    const cobradoDe = {};
+    (r?.vendedores || []).forEach(x => cobradoDe[String(x.vendedor).toUpperCase().trim()] = num(x.cobrado) + num(x.contado));
+    const filas = (maestros.vendedores || []).filter(v => v.activo !== false)
+        .filter(v => !intEquipo || intEquipo.nombres.has(v.nombre.toUpperCase().trim()))
+        .map(v => { const plan = planVigente(v.nombre), dePlan = plan?.tipo === 'CUMPLIMIENTO';
+            return { nombre: v.nombre, meta: dePlan ? num(plan.meta) : num(v.meta_mensual), dePlan, cobrado: cobradoDe[v.nombre.toUpperCase().trim()] || 0 }; })
+        .sort((a, b) => (b.meta > 0) - (a.meta > 0) || (b.meta ? b.cobrado / b.meta : 0) - (a.meta ? a.cobrado / a.meta : 0) || a.nombre.localeCompare(b.nombre));
+    const barra = p => `<div class="d-flex align-items-center gap-2"><div class="progress flex-grow-1" style="height: 8px" role="progressbar" aria-valuenow="${Math.round(p)}" aria-valuemin="0" aria-valuemax="100">
+        <div class="progress-bar ${p >= 100 ? 'bg-success' : p >= 75 ? 'bg-warning' : 'bg-danger'}" style="width: ${Math.min(100, p)}%"></div></div><span class="small" style="width: 3.5rem">${fmtPct(p)}</span></div>`;
+    $('metasBody').innerHTML = filas.map(f => `<tr><td class="fw-semibold">${esc(f.nombre)}</td>
+        <td>${f.dePlan ? `<div class="text-end">${fmtQ(f.meta)} <span class="badge text-bg-light">del plan</span></div>`
+            : `<div class="input-group input-group-sm"><span class="input-group-text">Q</span><input type="number" class="form-control text-end meta-input" data-vendedor="${esc(f.nombre)}" min="0" step="0.01" value="${f.meta || ''}" placeholder="sin meta" aria-label="Meta mensual de ${esc(f.nombre)}"></div>`}</td>
+        <td class="num">${fmtQ(f.cobrado)}</td><td>${f.meta > 0 ? barra(f.cobrado / f.meta * 100) : '<span class="small text-muted">sin meta</span>'}</td>
+        <td class="num">${f.meta > 0 ? (f.cobrado >= f.meta ? '<span class="text-success">cumplida</span>' : fmtQ(f.meta - f.cobrado)) : ''}</td></tr>`).join('')
+        || '<tr><td colspan="5" class="text-muted">No hay vendedoras activas.</td></tr>';
+    const conMeta = filas.filter(f => f.meta > 0), meta = conMeta.reduce((t, f) => t + f.meta, 0), cob = conMeta.reduce((t, f) => t + f.cobrado, 0);
+    $('metasFoot').innerHTML = `<tr><td>Total (${conMeta.length} con meta)</td><td class="num">${fmtQ(meta)}</td><td class="num">${fmtQ(cob)}</td><td>${meta > 0 ? barra(cob / meta * 100) : ''}</td><td class="num">${meta > cob ? fmtQ(meta - cob) : ''}</td></tr>`;
+    $('metasTotal').textContent = meta > 0 ? `Meta total ${fmtQ(meta)} · avance ${fmtPct(cob / meta * 100)} · ${conMeta.filter(f => f.cobrado >= f.meta).length} de ${conMeta.length} cumplidas` : 'Sin metas configuradas';
+    $('metasPeriodo').textContent = r ? `· cobrado del ${fmtFecha(r.desde)} al ${fmtFecha(r.hasta)}` : '';
+}
+
+function guardarMeta(el) {
+    const nombre = el.dataset.vendedor, valor = Math.round(num(el.value) * 100) / 100;
+    if (valor < 0) { el.reportValidity(); return; }
+    run(async () => {
+        ok(await sb.from('vendedores').update({ meta_mensual: valor }).eq('nombre', nombre));
+        const v = maestros.vendedores.find(x => x.nombre === nombre);
+        if (v) v.meta_mensual = valor;
+        renderMetas();
+        if ($('asigComisiones')) renderAsignaciones();
+        showAlert(`${nombre}: meta mensual ${valor > 0 ? fmtQ(valor) : 'sin meta'}`, 'success');
+    });
 }
 
 function renderInteligencia() {
