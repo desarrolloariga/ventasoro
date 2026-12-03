@@ -304,6 +304,15 @@
                             <div id="verDetalle" class="small"></div>
                             <label class="form-label mt-3" for="verNota">Nota de verificación</label>
                             <textarea class="form-control" id="verNota" rows="2" placeholder="Ej. confirmado en estado de cuenta BI del 23/10"></textarea>
+                            <div class="border rounded p-2 mt-3" id="verBancoCaja">
+                                <div class="fw-semibold small mb-2"><i class="bi bi-bank me-1"></i> Corregir el banco del pago</div>
+                                <label class="form-label small mb-1" for="verBancoNuevo">Banco correcto</label>
+                                <select class="form-select form-select-sm mb-2" id="verBancoNuevo"></select>
+                                <label class="form-label small mb-1" for="verBancoMotivo">Motivo del cambio (obligatorio)</label>
+                                <input type="text" class="form-control form-control-sm mb-2" id="verBancoMotivo" maxlength="300" placeholder="Ej. la boleta es de Banrural, se registró en BI">
+                                <button type="button" class="btn btn-outline-primary btn-sm w-100" id="verBancoGuardar"><i class="bi bi-arrow-left-right me-1"></i> Cambiar banco</button>
+                                <div class="small mt-2" id="verBancoHist"></div>
+                            </div>
                         </div>
                     </div>
                 </div>

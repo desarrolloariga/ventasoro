@@ -2285,7 +2285,7 @@ function verComprobanteEnPestana(ruta) {
 }
 
 // ---------------------------------------------------------------- verificación de pagos (administrador)
-let verFilas = [], verGrupos = [], verActual = null, verModal;
+let verFilas = [], verGrupos = [], verActual = null, verModal, verCambios = {};
 
 function registrarVerificacion() {
     verModal = new bootstrap.Modal($('verModal'));
@@ -2309,6 +2309,7 @@ function registrarVerificacion() {
     });
     $('verPendiente').addEventListener('click', () => verificarGrupo(verActual, 'PENDIENTE', $('verNota').value));
     $('verAdjuntar').addEventListener('change', e => { if (e.target.files[0]) adjuntarComprobanteAdmin(e.target.files[0]); e.target.value = ''; });
+    $('verBancoGuardar').addEventListener('click', cambiarBancoPago);
 }
 
 function cargarVerificacion() {
@@ -2321,6 +2322,10 @@ function cargarVerificacion() {
             if (hasta) q = q.lte('fecha_pago', hasta);
             return q.order('fecha_pago', { ascending: false }).order('id', { ascending: false });
         });
+        // Bitácora de cambios de banco (script 45); sin el script queda vacía
+        verCambios = {};
+        { const { data, error } = await sb.from('pagos_cambios_banco_detalle').select('*').order('cambiado_en');
+          if (!error) (data || []).forEach(c => (verCambios[c.pago_id] ??= []).push(c)); }
         // Un pago aplicado a varios envíos se revisa una sola vez (mismo recibo)
         const g = {};
         verFilas.forEach(r => {
@@ -2332,10 +2337,11 @@ function cargarVerificacion() {
             x.comprobante ||= r.comprobante;
         });
         verGrupos = Object.values(g);
-        const v = $('verMetodo').value, u = $('verVendedora').value;
+        verGrupos.forEach(x => x.cambios = cambiosBancoDe(x.ids));
+        const v = $('verMetodo').value, u = $('verVendedora').value, prevOpc = $('verMetodo').options.length > 0;
         const metodos = [...new Set(verGrupos.map(x => x.metodo).filter(Boolean))].sort();
         $('verMetodo').innerHTML = `<option value="__noefectivo">Todos menos efectivo</option><option value="">Todos</option>` + metodos.map(mt => `<option>${esc(mt)}</option>`).join('');
-        $('verMetodo').value = [...$('verMetodo').options].some(o => o.value === v) && v ? v : '__noefectivo';
+        $('verMetodo').value = v !== '' || prevOpc ? ([...$('verMetodo').options].some(o => o.value === v) ? v : '__noefectivo') : '__noefectivo';
         populateDropdown('verVendedora', [...new Set(verGrupos.map(x => x.registro).filter(Boolean))].sort(), 'Todas');
         $('verVendedora').value = u;
         renderVerificacion();
@@ -2360,7 +2366,7 @@ function renderVerificacion() {
     kpi('PENDIENTE', 'verKpiPend', 'verKpiPendSub'); kpi('VALIDADO', 'verKpiVal', 'verKpiValSub'); kpi('RECHAZADO', 'verKpiRech', 'verKpiRechSub');
     $('verBody').innerHTML = d.map(g => `<tr>
         <td>${fmtFecha(g.fecha)}</td><td>${esc(g.registro)}</td><td>${g.cliente_id ? `<span class="text-muted">${esc(cod(g.cliente_id))}</span> ` : ''}${esc(g.cliente)}</td>
-        <td>${esc(g.metodo)}</td><td>${esc(g.boleta)}</td><td class="small">${g.filas.map(f => esc(f.envio || '—')).join(', ')}</td>
+        <td>${esc(g.metodo)}${g.cambios.length ? ` <i class="bi bi-arrow-left-right text-warning" title="Banco corregido: antes ${esc(g.cambios[0].metodo_anterior || '—')}"></i>` : ''}</td><td>${esc(g.boleta)}</td><td class="small">${g.filas.map(f => esc(f.envio || '—')).join(', ')}</td>
         <td class="num fw-semibold">${fmtQ(g.valor)}</td>
         <td>${g.comprobante ? '<span class="text-success"><i class="bi bi-paperclip"></i> Adjunto</span>' : '<span class="text-muted small">Sin adjunto</span>'}</td>
         <td>${badgeVerif(g.estado)}${g.verificado ? `<div class="small text-muted">${esc(g.verificado)}</div>` : ''}</td>
@@ -2382,6 +2388,10 @@ function abrirVerificacion(g) {
         + fila('Aplicado a', g.filas.map(f => `${esc(f.envio || '—')}: ${fmtQ(f.valor_pagado)}`).join('<br>'))
         + (g.obs ? fila('Observaciones', esc(g.obs)) : '')
         + fila('Registrado el', new Date(g.creado).toLocaleString('es-GT', { timeZone: CFG.ZONA_HORARIA, dateStyle: 'short', timeStyle: 'short' }));
+    $('verBancoNuevo').innerHTML = '<option value="">Seleccione el banco correcto…</option>'
+        + maestros.metodos_pago.filter(m => m.activo !== false && m.nombre !== g.metodo).map(m => `<option>${esc(m.nombre)}</option>`).join('');
+    $('verBancoMotivo').value = '';
+    renderCambiosBanco(g);
     $('verPendiente').classList.toggle('d-none', g.estado === 'PENDIENTE');
     $('verValidar').classList.toggle('d-none', g.estado === 'VALIDADO');
     $('verRechazar').classList.toggle('d-none', g.estado === 'RECHAZADO');
@@ -2419,6 +2429,42 @@ function adjuntarComprobanteAdmin(archivo) {
         g.comprobante = ruta;
         mostrarComprobanteVerificacion(g);
         showAlert('Comprobante adjuntado', 'success');
+        cargarVerificacion();
+    });
+}
+
+// ---- Cambio de banco de un pago (admin, con motivo; queda en la bitácora)
+const fechaHoraGT = f => new Date(f).toLocaleString('es-GT', { timeZone: CFG.ZONA_HORARIA, dateStyle: 'short', timeStyle: 'short' });
+
+function cambiosBancoDe(ids) {
+    // Las partes de un recibo cambian juntas: se muestra un solo registro por cambio
+    const vistos = new Set();
+    return ids.flatMap(id => verCambios[id] || [])
+        .sort((a, b) => a.cambiado_en.localeCompare(b.cambiado_en))
+        .filter(c => { const k = `${c.cambiado_en}|${c.metodo_anterior}|${c.metodo_nuevo}`; if (vistos.has(k)) return false; vistos.add(k); return true; });
+}
+
+function renderCambiosBanco(g) {
+    $('verBancoHist').innerHTML = g.cambios.length
+        ? '<div class="fw-semibold mb-1">Historial de cambios de banco</div>' + g.cambios.map(c => `<div class="border-top py-1">
+            <div><span class="text-decoration-line-through text-muted">${esc(c.metodo_anterior || '—')}</span> → <strong>${esc(c.metodo_nuevo || '—')}</strong></div>
+            <div class="text-muted">${esc(c.cambiado_por_nombre || 'Sistema')} · ${fechaHoraGT(c.cambiado_en)} (hora de Guatemala)</div>
+            <div>Motivo: ${esc(c.motivo)}</div></div>`).join('')
+        : '<span class="text-muted">Este pago no ha tenido cambios de banco.</span>';
+}
+
+function cambiarBancoPago() {
+    const g = verActual, nuevo = $('verBancoNuevo').value, motivo = $('verBancoMotivo').value.trim();
+    if (!g) return;
+    if (!nuevo) { showAlert('Elija el banco correcto.', 'warning'); $('verBancoNuevo').focus(); return; }
+    if (motivo.length < 5) { showAlert('Escriba el motivo del cambio de banco.', 'warning'); $('verBancoMotivo').focus(); return; }
+    const caja = [g.metodo, nuevo].some(m => norm(m) === 'efectivo')
+        ? `\n\nOjo: el cambio ${norm(nuevo) === 'efectivo' ? 'entra a' : 'sale de'} EFECTIVO, así que se ajusta la caja menor de ${g.registro || 'quien lo registró'}.` : '';
+    if (!confirm(`¿Cambiar el banco del pago de ${fmtQ(g.valor)} (${g.cliente || 'sin cliente'})?\n\n${g.metodo || '—'}  →  ${nuevo}\nMotivo: ${motivo}${caja}`)) return;
+    run(async () => {
+        const n = ok(await sb.rpc('cambiar_banco_pago', { p_ids: g.ids, p_metodo: nuevo, p_motivo: motivo }));
+        verModal.hide();
+        showAlert(`Banco cambiado de ${g.metodo || '—'} a ${nuevo}${n > 1 ? ` (${n} partes)` : ''}. Quedó registrado con su usuario y la hora.`, 'success');
         cargarVerificacion();
     });
 }

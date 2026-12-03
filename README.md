@@ -154,6 +154,7 @@ siguientes, porque algunos reemplazan funciones de los anteriores)
 | `42_caja_aprobacion.sql` | **Caja menor con aprobación**: los movimientos manuales de los vendedores van a `caja_solicitudes` y solo afectan la caja cuando el administrador los aprueba (`revisar_movimiento_caja`); lo que registra el admin entra directo. |
 | `43_cobros_efectivo_aprobacion.sql` | **Cobros en efectivo con aprobación**: los cobros nuevos con método EFECTIVO registrados por vendedores entran a su caja solo cuando se aprueban (VALIDADO en la verificación de pagos); los de administradores entran directo; los cobros anteriores no cambian (`pagos.caja_aprobacion`). |
 | `44_nuevas_rangos_jerarquia.sql` | **Asesoras nuevas, rangos de negociación, jerarquía y Top**: `vendedores.fecha_ingreso` (nueva 0–6 meses) y `plan_nuevas` (plan general para nuevas sin plan propio); escala de renglón por lo vendido; `rangos_negociacion` (precio mín./máx. del gramo por día, lo ven los vendedores con `ver_rangos`, en tiempo real); `resumen_usuario` (ficha del organigrama); `ranking_gamificado` (top 5 sin montos vs. mes anterior); `perfiles.foto` y bucket `fotos`. |
+| `45_cambio_banco_pagos.sql` | **Cambio de banco de un pago (auditado)**: `cambiar_banco_pago` (solo admin, motivo obligatorio, todas las partes del recibo) desde Verificación de pagos; bitácora `pagos_cambios_banco` (banco anterior y nuevo, motivo, usuario, fecha y hora de Guatemala) llenada por trigger para cualquier cambio de `metodo_pago`; si entra o sale de EFECTIVO la caja menor se ajusta sola. |
 
 ## Despliegue en Vercel
 
