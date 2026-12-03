@@ -153,6 +153,7 @@ siguientes, porque algunos reemplazan funciones de los anteriores)
 | `41_ajustes_comisiones_inteligencia.sql` | **Ajustes de comisiones e Inteligencia**: escala por monto cobrado dentro de un renglón del plan por precio; supervisor por % de la meta general del equipo y bono si todo el equipo llega al 100 %; tasas preferenciales (precio mínimo por gramo por vendedor); filtro por equipo (`usuarios_alcance`, parámetro `p_equipo`); `ranking_vendedores` (top 5). |
 | `42_caja_aprobacion.sql` | **Caja menor con aprobación**: los movimientos manuales de los vendedores van a `caja_solicitudes` y solo afectan la caja cuando el administrador los aprueba (`revisar_movimiento_caja`); lo que registra el admin entra directo. |
 | `43_cobros_efectivo_aprobacion.sql` | **Cobros en efectivo con aprobación**: los cobros nuevos con método EFECTIVO registrados por vendedores entran a su caja solo cuando se aprueban (VALIDADO en la verificación de pagos); los de administradores entran directo; los cobros anteriores no cambian (`pagos.caja_aprobacion`). |
+| `44_nuevas_rangos_jerarquia.sql` | **Asesoras nuevas, rangos de negociación, jerarquía y Top**: `vendedores.fecha_ingreso` (nueva 0–6 meses) y `plan_nuevas` (plan general para nuevas sin plan propio); escala de renglón por lo vendido; `rangos_negociacion` (precio mín./máx. del gramo por día, lo ven los vendedores con `ver_rangos`, en tiempo real); `resumen_usuario` (ficha del organigrama); `ranking_gamificado` (top 5 sin montos vs. mes anterior); `perfiles.foto` y bucket `fotos`. |
 
 ## Despliegue en Vercel
 

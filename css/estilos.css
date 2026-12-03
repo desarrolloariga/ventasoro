@@ -485,3 +485,27 @@ details > summary { color: var(--gold-dark); cursor: pointer; font-size: 12px; }
 .mapa-leyenda { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: center; margin-top: 8px; font-size: 12px; color: #5f5b52; }
 .mapa-leyenda span { display: inline-flex; align-items: center; gap: 5px; }
 .mapa-leyenda i { width: 14px; height: 14px; border-radius: 3px; display: inline-block; border: 1px solid rgba(0,0,0,.08); }
+
+/* Avatares, organigrama y podio del Top */
+.avatar { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; display: inline-flex; align-items: center; justify-content: center;
+  background: #efe6d3; color: #6b5a3a; font-weight: 600; font-size: .85rem; flex-shrink: 0; overflow: hidden; }
+.avatar-xl { width: 72px; height: 72px; font-size: 1.4rem; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.15); }
+.org-arbol ul { list-style: none; margin: 0; padding-left: 1.4rem; }
+.org-arbol > ul { padding-left: 0; }
+.org-arbol li { position: relative; padding: .3rem 0 .3rem 1.2rem; }
+.org-arbol li::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 2px solid #e2d8c3; }
+.org-arbol li::after { content: ""; position: absolute; left: 0; top: 1.45rem; width: 1rem; border-top: 2px solid #e2d8c3; }
+.org-arbol li:last-child::before { bottom: auto; height: 1.45rem; }
+.org-arbol > ul > li { padding-left: 0; }
+.org-arbol > ul > li::before, .org-arbol > ul > li::after { display: none; }
+.org-nodo { display: inline-flex; align-items: center; gap: .55rem; padding: .35rem .7rem .35rem .4rem; border: 1px solid #e2d8c3; border-radius: 2rem;
+  background: #fff; cursor: pointer; text-align: left; }
+.org-nodo:hover, .org-nodo:focus { border-color: #b08d57; box-shadow: 0 2px 8px rgba(0,0,0,.1); outline: none; }
+.podio { display: flex; align-items: flex-end; justify-content: center; gap: .8rem; }
+.podio-col { text-align: center; flex: 1; max-width: 190px; }
+.podio-base { border-radius: .6rem .6rem 0 0; color: #fff; font-weight: 700; font-size: 1.8rem; display: flex; align-items: center; justify-content: center; margin-top: .4rem; }
+.podio-1 .podio-base { height: 110px; background: linear-gradient(#e0bd55, #b08d57); }
+.podio-2 .podio-base { height: 82px; background: linear-gradient(#cfd3d8, #9aa0a6); }
+.podio-3 .podio-base { height: 62px; background: linear-gradient(#dca576, #a8693a); }
+.mov { font-size: .8rem; font-weight: 600; }
+.mov-sube { color: #198754; } .mov-baja { color: #dc3545; } .mov-igual { color: #6c757d; } .mov-nueva { color: #0d6efd; }

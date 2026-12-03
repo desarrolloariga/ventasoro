@@ -228,6 +228,7 @@ function cargarDatosIniciales() {
         $('trasladoFecha').value = hoyISO();
         actualizarBadgeTraslados();
         actualizarBadgeCaja();
+        iniciarRangosVivo();
     });
 }
 
@@ -494,6 +495,10 @@ function registrarEventos() {
     registrarInventarioFisico();
     registrarPlanes();
     registrarAprobacionCaja();
+    registrarRangos();
+    $('intOrgArbol').addEventListener('click', e => { const b = e.target.closest('.org-nodo'); if (b) abrirFicha(b.dataset.uid, 'periodo'); });
+    $('jerOrg').addEventListener('click', e => { const b = e.target.closest('.org-nodo'); if (b) abrirFicha(b.dataset.uid, 'mes'); });
+    $('jerBodega').addEventListener('change', () => run(async () => { if (!perfiles.length) await cargarPerfiles(); renderOrganigrama($('jerOrg'), $('jerBodega').value, 'mes'); }));
     registrarVerificacion();
     registrarCuadre();
     $('usuarioForm').addEventListener('submit', agregarUsuario);
@@ -504,6 +509,7 @@ function registrarEventos() {
         if (e.target.matches('.usr-rango')) guardarRangoUsuario(e.target.closest('tr'));
     });
     $('usuariosTableBody').addEventListener('click', e => {
+        const fo = e.target.closest('.usr-foto'); if (fo) { subirFoto(fo.dataset.id); return; }
         const b = e.target.closest('.usr-password');
         if (b) abrirCambioPassword(b.dataset.id, b.dataset.nombre);
     });
@@ -861,6 +867,8 @@ function handleFormSubmit(e) {
     }
     const formaPago = $('formaPago').value;
     if (formaPago === 'EFECTIVO' && !header.clienteId) { showAlert('Una venta en efectivo debe tener un cliente registrado (búsquelo o créelo).', 'warning'); return; }
+    const fuera = lineasFueraRango(productLines);
+    if (fuera.length && !confirm(`Precio fuera del rango permitido de hoy:\n\n${fuera.join('\n')}\n\n¿Registrar la venta de todas formas?`)) return;
     const bajo = lineasBajoTasa(header.vendedor, productLines);
     if (bajo.length && !confirm(`Precio por debajo de la tasa preferencial de ${header.vendedor}:\n\n${bajo.join('\n')}\n\n¿Registrar la venta de todas formas?`)) return;
     const venta = { header, productLines, summary: { envio: $('envio').value.trim(), factura: $('factura').value.trim(), formaPago } };
@@ -2169,6 +2177,7 @@ function loadUsuarios() {
             const yo = p.id === perfil.id;
             const u = usoRango[p.id];
             return `<tr class="${p.activo ? '' : 'text-muted'}" data-id="${p.id}">
+                <td><button type="button" class="btn btn-link p-0 usr-foto" data-id="${p.id}" title="Cambiar foto" aria-label="Cambiar foto de ${esc(p.nombre || p.usuario)}">${avatarHtml(p.nombre || p.usuario, p.foto)}</button></td>
                 <td>${esc(p.nombre)}${yo ? ' <span class="badge text-bg-light">usted</span>' : ''}</td>
                 <td class="fw-semibold">${esc(p.usuario || aUsuario(p.email))}</td>
                 <td>${ROLES[p.rol] || 'Vendedor'}${p.supervisor_id ? `<div class="small text-muted">a cargo de ${esc(nombreUsuario(p.supervisor_id))}</div>` : ''}</td>
@@ -2476,6 +2485,9 @@ function crearSupervisor(e) {
 }
 
 function renderJerarquias() {
+    if ($('jerBodega').options.length <= 1) $('jerBodega').innerHTML = '<option value="">Elija una bodega…</option>'
+        + [...new Set(perfiles.filter(p => p.activo && p.tienda).map(p => p.tienda))].sort().map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+    if ($('jerBodega').value) renderOrganigrama($('jerOrg'), $('jerBodega').value, 'mes');
     const activos = perfiles.filter(p => p.activo);
     const supervisores = activos.filter(p => p.rol === 'supervisor');
     const vendedores = activos.filter(p => p.rol === 'vendedor');
@@ -3001,11 +3013,17 @@ const PANEL_COMISIONES = `<div class="tab-pane fade" id="maestro-panel-comisione
       <div class="card-header card-header-custom"><i class="bi bi-person-vcard me-2"></i> Asignación por vendedor</div>
       <div class="card-body">
         <div class="table-responsive"><table class="table table-sm align-middle mb-0">
-          <thead class="table-light"><tr><th>Vendedor</th><th>Plan individual</th><th>Esquemas</th><th>Supervisor(a)</th><th class="num">Meta individual Q</th><th class="num">Meta grupal Q</th><th class="num">% fijo (sin esquema)</th></tr></thead>
+          <thead class="table-light"><tr><th>Vendedor</th><th style="min-width: 150px">Ingreso</th><th class="text-center">Ve rangos</th><th>Plan individual</th><th>Esquemas</th><th>Supervisor(a)</th><th class="num">Meta individual Q</th><th class="num">Meta grupal Q</th><th class="num">% fijo (sin esquema)</th></tr></thead>
           <tbody id="asigComisiones"></tbody>
         </table></div>
         <div class="form-text"><b>Plan individual</b>: meta y rangos propios de cada vendedor, programados por mes; si lo tiene, reemplaza su % fijo y los esquemas individuales (los grupales se suman). Los cambios se guardan al salir de cada campo. Con varios esquemas la comisión es la suma de cada uno (p. ej. una supervisora que también vende: SUPERVISORA RS + EJECUTIVA DE VENTA). La meta grupal aplica a los esquemas grupales; en 0 se usa la suma de las metas individuales del grupo. Sin esquemas se paga el % fijo.</div>
       </div>
+    </div>
+    <div class="card mt-3">
+      <div class="card-header card-header-custom d-flex justify-content-between align-items-center flex-wrap gap-2"><span><i class="bi bi-stars me-2"></i> Plan de asesoras nuevas (de 0 a 6 meses desde su ingreso)</span>
+        <button type="button" class="btn btn-gold btn-sm" data-plan="__NUEVAS__"><i class="bi bi-sliders me-1"></i> Configurar</button></div>
+      <div class="card-body"><div id="planNuevasResumen" class="small"></div>
+        <div class="form-text">Se aplica solo a las asesoras con fecha de ingreso de hace menos de 6 meses que no tienen plan individual. Al cumplir 6 meses pasan solas a su plan normal (esquemas, % fijo o plan individual).</div></div>
     </div>
     <div class="card mt-3">
       <div class="card-header card-header-custom"><i class="bi bi-tag me-2"></i> Tasa preferencial (precio mínimo por gramo de oro)</div>
@@ -3118,7 +3136,7 @@ function eliminarEsquema(id) {
 // ---- Plan de comisión individual: meta sobre lo cobrado y rangos de cumplimiento, programado por mes
 let planesComision = [], planModal, planVendedor = null;
 const mesActualISO = () => hoyISO().slice(0, 7) + '-01';
-const planesDe = nombre => planesComision.filter(p => p.vendedor === nombre).sort((a, b) => String(a.desde).localeCompare(String(b.desde)));
+const planesDe = nombre => (nombre === NUEVAS ? planNuevas : planesComision.filter(p => p.vendedor === nombre)).sort((a, b) => String(a.desde).localeCompare(String(b.desde)));
 const planVigente = (nombre, mes = mesActualISO()) => planesDe(nombre).filter(p => p.tipo !== 'SUPERVISOR' && String(p.desde).slice(0, 10) <= mes).pop() || null;
 const planSupVigente = (nombre, mes = mesActualISO()) => planesDe(nombre).filter(p => p.tipo === 'SUPERVISOR' && String(p.desde).slice(0, 10) <= mes).pop() || null;
 const porSupervisor = () => $('planTipo').value === 'SUPERVISOR';
@@ -3137,7 +3155,6 @@ function registrarPlanes() {
     planModal = new bootstrap.Modal($('planModal'));
     document.addEventListener('change', e => { if (e.target.classList?.contains('tasa-input')) guardarTasa(e.target); if (e.target.classList?.contains('meta-input')) guardarMeta(e.target); });
     $('vendedorSelect').addEventListener('change', mostrarTasaVenta);
-    $('rankOrden').addEventListener('change', () => run(() => cargarRanking(...rangoPeriodo())));
     $('planCrit').addEventListener('change', () => { const t = tramosForm(); tipoPlanUI(); $('planTramos').innerHTML = (t.length ? t : [{}]).map(filaTramoPlan).join(''); vistaPlan(); });
     $('planBono').addEventListener('input', vistaPlan);
     document.addEventListener('click', e => { const b = e.target.closest('[data-plan]'); if (b) abrirPlan(b.dataset.plan); });
@@ -3178,7 +3195,7 @@ function tipoPlanUI() {
 }
 
 const supMonto = () => porSupervisor() && $('planCrit').value !== 'CUMPLIMIENTO';
-const filaEscala = e => `<span class="plan-esc d-inline-flex align-items-center gap-1 me-2">desde Q <input type="number" class="form-control form-control-sm text-end plan-esc-desde" style="width: 115px" min="0" step="0.01" value="${e.desde ?? ''}" aria-label="Desde monto cobrado en el renglón">
+const filaEscala = e => `<span class="plan-esc d-inline-flex align-items-center gap-1 me-2">desde Q <input type="number" class="form-control form-control-sm text-end plan-esc-desde" style="width: 115px" min="0" step="0.01" value="${e.desde ?? ''}" aria-label="Desde monto vendido en el renglón">
     → <input type="number" class="form-control form-control-sm text-end plan-esc-pct" style="width: 70px" min="0" max="100" step="0.01" value="${e.pct ?? ''}" aria-label="% de comisión"> %
     <button type="button" class="btn btn-link btn-sm text-danger p-0 plan-esc-quitar" title="Quitar" aria-label="Quitar tramo de la escala"><i class="bi bi-x"></i></button></span>`;
 const filaTramoPlan = t => `<tr class="plan-fila">
@@ -3186,10 +3203,10 @@ const filaTramoPlan = t => `<tr class="plan-fila">
     <td><div class="input-group input-group-sm">${porPrecio() || supMonto() ? '<span class="input-group-text">Q</span>' : ''}<input type="number" class="form-control text-end plan-desde" min="0" step="0.01" value="${t.desde ?? ''}" aria-label="${porPrecio() ? 'Desde precio por gramo' : supMonto() ? 'Desde monto cobrado por el equipo' : 'Desde % de cumplimiento'}">${supMonto() ? '' : `<span class="input-group-text">${porPrecio() ? '/ g' : '%'}</span>`}</div></td>
     <td><div class="input-group input-group-sm"><input type="number" class="form-control text-end plan-pct" min="0" max="100" step="0.01" value="${t.pct ?? ''}" aria-label="% de comisión"><span class="input-group-text">%</span></div></td>
     <td class="small text-muted plan-equiv ${porPrecio() || porSupervisor() ? 'd-none' : ''}"></td>
-    <td class="text-end text-nowrap">${porPrecio() ? `<button type="button" class="btn btn-outline-secondary btn-sm plan-esc-toggle" title="Escala por lo cobrado en este renglón" aria-label="Escala del renglón"><i class="bi bi-bar-chart-steps"></i></button> ` : ''}<button type="button" class="btn btn-outline-danger btn-sm plan-quitar" title="Quitar rango" aria-label="Quitar rango"><i class="bi bi-x-lg"></i></button></td></tr>`
+    <td class="text-end text-nowrap">${porPrecio() ? `<button type="button" class="btn btn-outline-secondary btn-sm plan-esc-toggle" title="Escala por lo vendido en este renglón" aria-label="Escala del renglón"><i class="bi bi-bar-chart-steps"></i></button> ` : ''}<button type="button" class="btn btn-outline-danger btn-sm plan-quitar" title="Quitar rango" aria-label="Quitar rango"><i class="bi bi-x-lg"></i></button></td></tr>`
     + (porPrecio() ? `<tr class="plan-escala ${t.escala?.length ? '' : 'd-none'}"><td colspan="5" class="pt-0">
         <div class="d-flex flex-wrap align-items-center gap-1 ps-2 small border-start border-3 border-warning">
-          <span class="text-muted me-1">Escala por lo cobrado en este renglón en el mes:</span><span class="plan-esc-lista">${(t.escala || []).map(filaEscala).join('')}</span>
+          <span class="text-muted me-1">Escala por lo vendido en este renglón en el mes:</span><span class="plan-esc-lista">${(t.escala || []).map(filaEscala).join('')}</span>
           <button type="button" class="btn btn-link btn-sm plan-esc-add p-0">+ tramo</button></div></td></tr>` : '');
 
 function tramosForm() {
@@ -3231,7 +3248,7 @@ function vistaPlan() {
     if (porPrecio()) {
         if (!t.length) { $('planVista').innerHTML = '<span class="text-muted">Agregue los renglones (por ejemplo: Mayoreo desde Q 750/g gana 1.5 %, Especial desde Q 900/g gana 2.5 %, Detalle desde Q 1,000/g gana 3.5 %).</span>'; return; }
         const filas = t.map((x, i) => `<li>${x.nombre ? `<b>${esc(x.nombre)}</b>: ` : ''}ventas a <b>${fmtQ(x.desde)}/g</b>${t[i + 1] ? ` y menos de ${fmtQ(t[i + 1].desde)}/g` : ' o más'} → lo cobrado de esas ventas gana `
-            + (x.escala?.length ? x.escala.map((s, j) => `<b>${fmtPct(s.pct)}</b> ${x.escala[j + 1] ? `si en el renglón se cobra de ${fmtQ(s.desde)} a ${fmtQ(x.escala[j + 1].desde - 0.01)}` : `si se cobra ${fmtQ(s.desde)} o más`}`).join('; ') : `<b>${fmtPct(x.pct)}</b>`) + '</li>').join('');
+            + (x.escala?.length ? x.escala.map((s, j) => `<b>${fmtPct(s.pct)}</b> ${x.escala[j + 1] ? `si en el renglón se vende de ${fmtQ(s.desde)} a ${fmtQ(x.escala[j + 1].desde - 0.01)}` : `si se vende ${fmtQ(s.desde)} o más`}`).join('; ') : `<b>${fmtPct(x.pct)}</b>`) + '</li>').join('');
         $('planVista').innerHTML = `<div class="fw-semibold">Así queda:</div><ul class="mb-0">${filas}</ul>`
             + `<div class="mt-1">Cada venta se clasifica por <b>su propio</b> precio por gramo (valor del oro ÷ gramos). Lo que se cobra de esa venta en el mes paga el % de su renglón, y la comisión es la suma de los renglones.</div>`
             + (t[0].desde > 0 ? `<div class="text-warning">Lo cobrado de ventas a menos de ${fmtQ(t[0].desde)}/g (o sin oro) no paga comisión.</div>` : '');
@@ -3279,8 +3296,9 @@ function abrirPlan(nombre) {
     if (!esAdmin()) return;
     if (!perfiles.length) { run(async () => { await cargarPerfiles(); abrirPlan(nombre); }); return; }
     planVendedor = nombre;
+    $('planTipo').querySelector('option[value="SUPERVISOR"]').hidden = nombre === NUEVAS;
     $('planTipo').value = planVigente(nombre)?.tipo || 'CUMPLIMIENTO';
-    $('planTitulo').textContent = `Plan de comisión · ${nombre}`;
+    $('planTitulo').textContent = nombre === NUEVAS ? 'Plan de asesoras nuevas (0 a 6 meses)' : `Plan de comisión · ${nombre}`;
     renderPlanesProgramados();
     cargarPlanEnForm(null);
     planModal.show();
@@ -3296,12 +3314,17 @@ function guardarPlan() {
     const existe = planesDe(planVendedor).find(p => String(p.desde).slice(0, 7) === mes && (p.tipo === 'SUPERVISOR') === (tipo === 'SUPERVISOR'));
     if (existe && !confirm(`Ya hay un plan desde ${nombreMes(mes + '-01')}. ¿Reemplazarlo?`)) return;
     run(async () => {
-        ok(await sb.rpc('guardar_plan_comision', { p_vendedor: planVendedor, p_desde: mes + '-01', p_meta: meta, p_tramos: tramos, p_tipo: tipo, p_bono: bono, p_criterio: tipo === 'SUPERVISOR' ? crit : null }));
-        planesComision = ok(await sb.from('planes_comision').select('*').order('desde'));
+        if (planVendedor === NUEVAS) {
+            ok(await sb.rpc('guardar_plan_nuevas', { p_desde: mes + '-01', p_meta: meta, p_tramos: tramos, p_tipo: tipo }));
+            planNuevas = ok(await sb.from('plan_nuevas').select('*').order('desde')).map(p => ({ ...p, vendedor: NUEVAS }));
+        } else {
+            ok(await sb.rpc('guardar_plan_comision', { p_vendedor: planVendedor, p_desde: mes + '-01', p_meta: meta, p_tramos: tramos, p_tipo: tipo, p_bono: bono, p_criterio: tipo === 'SUPERVISOR' ? crit : null }));
+            planesComision = ok(await sb.from('planes_comision').select('*').order('desde'));
+        }
         renderPlanesProgramados(); cargarPlanEnForm(null);
         if ($('asigComisiones')) renderAsignaciones();
         renderMaestro('vendedores');
-        showAlert(`Plan de ${planVendedor} guardado: desde ${nombreMes(mes + '-01')}, ${tipo === 'PRECIO_GRAMO' ? 'por precio del gramo (venta por venta)' : tipo === 'SUPERVISOR' ? 'comisión de supervisor sobre lo cobrado por su equipo' : `meta ${fmtQ(meta)} cobrada`}, ${tramos.length} rango(s).`, 'success');
+        showAlert(`Plan de ${planVendedor === NUEVAS ? 'asesoras nuevas' : planVendedor} guardado: desde ${nombreMes(mes + '-01')}, ${tipo === 'PRECIO_GRAMO' ? 'por precio del gramo (venta por venta)' : tipo === 'SUPERVISOR' ? 'comisión de supervisor sobre lo cobrado por su equipo' : `meta ${fmtQ(meta)} cobrada`}, ${tramos.length} rango(s).`, 'success');
     });
 }
 
@@ -3309,8 +3332,8 @@ function eliminarPlan(id) {
     const p = planesComision.find(x => x.id === id);
     if (!p || !confirm(`¿Eliminar el plan vigente desde ${nombreMes(String(p.desde).slice(0, 10))}?\n\nLos meses que usaban este plan se recalculan con el plan anterior (o con sus esquemas / % fijo si no hay otro).`)) return;
     run(async () => {
-        ok(await sb.rpc('eliminar_plan_comision', { p_id: id }));
-        planesComision = planesComision.filter(x => x.id !== id);
+        if (planVendedor === NUEVAS) { ok(await sb.rpc('eliminar_plan_nuevas', { p_id: id })); planNuevas = planNuevas.filter(x => x.id !== id); }
+        else { ok(await sb.rpc('eliminar_plan_comision', { p_id: id })); planesComision = planesComision.filter(x => x.id !== id); }
         renderPlanesProgramados(); cargarPlanEnForm(null);
         if ($('asigComisiones')) renderAsignaciones();
         renderMaestro('vendedores');
@@ -3326,6 +3349,9 @@ function renderAsignaciones() {
         const tieneGrupal = esquemasDe(v.nombre).some(e => e.tipo === 'GRUPAL');
         const plan = planVigente(v.nombre), prox = planesDe(v.nombre).find(p => String(p.desde).slice(0, 10) > mesActualISO());
         return `<tr><td class="fw-semibold">${esc(v.nombre)}</td>
+          <td><input type="date" class="form-control form-control-sm" data-asig="fecha_ingreso" ${datos} value="${v.fecha_ingreso ? String(v.fecha_ingreso).slice(0, 10) : ''}" aria-label="Fecha de ingreso">
+            <div class="small mt-1">${badgeNueva(v)}${esNueva(v) ? ` <span class="text-muted">hasta ${fmtFecha(finNueva(v))}</span>` : ''}</div></td>
+          <td class="text-center"><input class="form-check-input" type="checkbox" data-asig="ver_rangos" ${datos} ${v.ver_rangos ? 'checked' : ''} aria-label="Ve los rangos de negociación"></td>
           <td style="min-width: 170px">${plan ? `<div class="small"><b>${plan.tipo === 'PRECIO_GRAMO' ? 'Por precio del gramo' : `Meta ${fmtQ(plan.meta)} cobrada`}</b></div><div class="small text-muted">${esc(textoTramos(plan.tramos, plan.tipo))}</div>` : '<span class="small text-muted">Sin plan</span>'}
             ${planSupVigente(v.nombre) ? `<div class="small mt-1"><b>Supervisor:</b> <span class="text-muted">${esc(textoTramos(planSupVigente(v.nombre).tramos, 'SUPERVISOR', planSupVigente(v.nombre).criterio_sup))}${num(planSupVigente(v.nombre).bono) ? ` · bono ${fmtQ(planSupVigente(v.nombre).bono)}` : ''}</span></div>` : ''}
             ${prox ? `<div class="small text-info">Programado desde ${nombreMes(String(prox.desde).slice(0, 10))}</div>` : ''}
@@ -3341,8 +3367,9 @@ function renderAsignaciones() {
               ${tieneGrupal ? '' : 'disabled title="Solo aplica con un esquema grupal"'} aria-label="Meta grupal"></td>
           <td><input type="number" class="form-control form-control-sm text-end" style="min-width: 75px" data-asig="comision_pct" ${datos} value="${num(v.comision_pct)}" min="0" max="100" step="0.01"
               ${suyos.length || plan ? `disabled title="${plan ? 'Tiene plan individual' : 'Tiene esquemas asignados'}"` : ''} aria-label="Porcentaje fijo"></td></tr>`;
-    }).join('') || '<tr><td colspan="7" class="text-muted">No hay vendedores activos.</td></tr>';
+    }).join('') || '<tr><td colspan="9" class="text-muted">No hay vendedores activos.</td></tr>';
     renderTasas();
+    renderNuevasResumen();
 }
 
 function guardarAsignacion(el) {
@@ -3357,6 +3384,18 @@ function guardarAsignacion(el) {
             renderAsignaciones(); renderEsquemas(); renderMaestro('vendedores');
             const lista = esquemasDe(nombre).map(x => x.nombre);
             showAlert(`${nombre}: ${el.checked ? 'se agregó' : 'se quitó'} el esquema ${e?.nombre}. Esquemas: ${lista.length ? lista.join(' + ') : 'ninguno (% fijo)'}`, 'success');
+        });
+        return;
+    }
+    if (campo === 'fecha_ingreso' || campo === 'ver_rangos') {
+        const valor = campo === 'ver_rangos' ? el.checked : (el.value || null);
+        run(async () => {
+            ok(await sb.from('vendedores').update({ [campo]: valor }).eq('nombre', nombre));
+            const v = maestros.vendedores.find(x => x.nombre === nombre);
+            if (v) v[campo] = valor;
+            renderAsignaciones(); renderMaestro('vendedores');
+            showAlert(campo === 'ver_rangos' ? `${nombre}: ${valor ? 've' : 'ya no ve'} los rangos de negociación`
+                : `${nombre}: ingreso ${valor ? fmtFecha(valor) : 'sin fecha'}${esNueva(v) ? ` · asesora nueva hasta ${fmtFecha(finNueva(v))}` : ''}`, 'success');
         });
         return;
     }
@@ -4290,6 +4329,7 @@ async function cargarMaestros() {
     { const { data } = await sb.from('vendedor_esquemas').select('*'); vendedorEsquemas = data || []; }
     { const { data } = await sb.from('planes_comision').select('*').order('desde'); planesComision = data || []; }
     { const { data } = await sb.from('tasas_preferenciales').select('*'); tasasPref = data || []; }
+    { const { data } = await sb.from('plan_nuevas').select('*').order('desde'); planNuevas = (data || []).map(p => ({ ...p, vendedor: NUEVAS })); }
     // Usuarios vinculados a cada bodega (una bodega puede tener varios)
     const { data: usuarios } = await sb.from('perfiles').select('nombre,usuario,tienda,activo');
     usuariosPorTienda = {};
@@ -4790,18 +4830,16 @@ function loadInteligencia() {
             bodegaInteligenciaLista = true;
             repoblar('intBodega', maestros.tiendas.map(t => t.nombre), 'Todas las bodegas');
             if (!esAdmin() && perfil?.tienda) setSelectValue('intBodega', perfil.tienda);
-            if (veEquipo()) {
-                // Admin: todos los usuarios. Supervisor: él y su equipo.
-                if (!perfiles.length) await cargarPerfiles();
-                const lista = perfiles.filter(p => p.activo && p.rol !== 'admin' && (esAdmin() || p.id === perfil.id || p.supervisor_id === perfil.id));
-                // Jerarquías: el admin puede ver el equipo completo de una supervisora
-                const sups = esAdmin() ? perfiles.filter(s => s.activo && perfiles.some(p => p.supervisor_id === s.id)) : [];
-                $('intVendedor').innerHTML = `<option value="">${esAdmin() ? 'Todos' : 'Todo mi equipo'}</option>`
-                    + (sups.length ? `<optgroup label="Equipos (jerarquía)">${sups.map(s => `<option value="eq:${s.id}">Equipo de ${esc(s.nombre || s.usuario)} (${perfiles.filter(p => p.supervisor_id === s.id).length + 1})</option>`).join('')}</optgroup><optgroup label="Personas">` : '')
-                    + lista.map(p => `<option value="${p.id}">${esc(p.nombre || p.usuario)}${p.id === perfil.id ? ' (yo)' : ''}</option>`).join('')
-                    + (sups.length ? '</optgroup>' : '');
-            }
         }
+        // Filtro de personas: con bodega elegida, solo su jerarquía (cada una con su superior)
+        if (veEquipo()) {
+            if (!perfiles.length) await cargarPerfiles();
+            poblarIntVendedor();
+        }
+        // Organigrama de la bodega elegida
+        const verOrg = veEquipo() && !!$('intBodega').value;
+        $('intOrg').classList.toggle('d-none', !verOrg);
+        if (verOrg) { $('intOrgBodega').textContent = $('intBodega').value; renderOrganigrama($('intOrgArbol'), $('intBodega').value, 'periodo'); }
         const sel = veEquipo() ? $('intVendedor').value : '';
         const equipo = sel.startsWith('eq:') ? sel.slice(3) : null;
         intEquipo = equipo ? equipoPorId(equipo) : null;
@@ -4810,7 +4848,7 @@ function loadInteligencia() {
         const alcance = { ...(vendedor ? { p_vendedor: vendedor } : {}), ...(equipo ? { p_equipo: equipo } : {}) };
         const pCxc = cargarCuentasPorCobrar();
         const pMapa = sb.rpc('ventas_por_departamento', { p_desde: desde, p_hasta: hasta, p_tienda: tienda, ...alcance }).then(r => { ventasDepto = r.error ? [] : r.data; });
-        const pRank = cargarRanking(desde, hasta);
+        const pRank = cargarTop(hasta);
         [indicadores, abonosInt, resumenInt] = await Promise.all([
             sb.rpc('indicadores_comerciales', { p_desde: desde, p_hasta: hasta, p_tienda: tienda, ...alcance }).then(ok),
             mio ? null : sb.rpc('abonos_periodo', { p_desde: desde, p_hasta: hasta, p_tienda: tienda, ...alcance }).then(r => r.error ? null : r.data),
@@ -5147,6 +5185,218 @@ function guardarMeta(el) {
         if ($('asigComisiones')) renderAsignaciones();
         showAlert(`${nombre}: meta mensual ${valor > 0 ? fmtQ(valor) : 'sin meta'}`, 'success');
     });
+}
+
+// ---------------------------------------------------------------- asesoras nuevas, fotos, organigrama, top y rangos
+const NUEVAS = '__NUEVAS__';
+let planNuevas = [], rangoHoy = null, rangosCanal = null;
+const sumarMeses = (iso, n) => { const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, d)).toISOString().slice(0, 10); };
+const vendedorDe = p => (maestros.vendedores || []).find(v => v.nombre.toUpperCase().trim() === nombreVend(p)) || null;
+const finNueva = v => v?.fecha_ingreso ? sumarMeses(v.fecha_ingreso, 6) : null;
+const esNueva = (v, dia = hoyISO()) => !!v?.fecha_ingreso && String(v.fecha_ingreso).slice(0, 10) <= dia && dia < finNueva(v);
+const badgeNueva = v => !v?.fecha_ingreso ? '' : esNueva(v)
+    ? `<span class="badge text-bg-info" title="Nueva hasta ${fmtFecha(finNueva(v))}">Nueva</span>` : '<span class="badge text-bg-light">Antigua</span>';
+const urlFoto = ruta => ruta ? sb.storage.from('fotos').getPublicUrl(ruta).data.publicUrl : null;
+const avatarHtml = (nombre, foto, extra = '') => foto
+    ? `<img class="avatar ${extra}" src="${esc(urlFoto(foto))}" alt="${esc(nombre)}" loading="lazy">`
+    : `<span class="avatar ${extra}" aria-hidden="true">${esc(iniciales(nombre))}</span>`;
+
+// ---- Plan de asesoras nuevas (resumen en Maestros → Comisiones)
+function renderNuevasResumen() {
+    if (!$('planNuevasResumen')) return;
+    const vig = planVigente(NUEVAS), nuevas = (maestros.vendedores || []).filter(v => v.activo !== false && esNueva(v));
+    const conPlan = nuevas.filter(v => planVigente(v.nombre));
+    $('planNuevasResumen').innerHTML = (vig ? `<div><b>Vigente desde ${nombreMes(String(vig.desde).slice(0, 10))}:</b> ${vig.tipo === 'PRECIO_GRAMO' ? 'por precio del gramo' : `meta ${fmtQ(vig.meta)} cobrada`} · ${esc(textoTramos(vig.tramos, vig.tipo))}</div>`
+        : '<div class="text-muted">Todavía no hay plan de asesoras nuevas.</div>')
+        + `<div class="mt-1">Asesoras nuevas hoy (${nuevas.length}): ${nuevas.map(v => `${esc(v.nombre)} <span class="text-muted">(hasta ${fmtFecha(finNueva(v))}${planVigente(v.nombre) ? ', con plan propio' : ''})</span>`).join(', ') || '<span class="text-muted">ninguna (ponga su fecha de ingreso en la tabla)</span>'}</div>`
+        + (conPlan.length ? `<div class="small text-muted">Las que tienen plan propio usan el suyo.</div>` : '');
+}
+
+// ---- Fotos (Usuarios)
+function subirFoto(uid) {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/jpeg,image/png,image/webp';
+    inp.onchange = () => {
+        const f = inp.files[0];
+        if (!f) return;
+        if (f.size > 3 * 1024 * 1024) { showAlert('La foto pesa más de 3 MB.', 'warning'); return; }
+        run(async () => {
+            const ruta = `${uid}-${Date.now()}.${(f.name.split('.').pop() || 'jpg').toLowerCase()}`;
+            ok(await sb.storage.from('fotos').upload(ruta, f, { contentType: f.type, upsert: true }));
+            ok(await sb.from('perfiles').update({ foto: ruta }).eq('id', uid));
+            await cargarPerfiles();
+            loadUsuarios();
+            showAlert('Foto actualizada', 'success');
+        });
+    };
+    inp.click();
+}
+
+// ---- Organigrama de una bodega: supervisoras y su equipo (Jerarquías)
+function renderOrganigrama(cont, bodega, periodo) {
+    const deBodega = perfiles.filter(p => p.activo && p.rol !== 'admin' && norm(p.tienda) === norm(bodega));
+    const ids = new Set(deBodega.map(p => p.id));
+    // Las superioras de la bodega se muestran aunque estén en otra bodega
+    deBodega.forEach(p => { if (p.supervisor_id && !ids.has(p.supervisor_id)) { const s = perfiles.find(x => x.id === p.supervisor_id); if (s) { deBodega.push(s); ids.add(s.id); } } });
+    if (!deBodega.length) { cont.innerHTML = '<span class="text-muted small">No hay usuarios activos en esta bodega.</span>'; return; }
+    const hijos = id => deBodega.filter(p => p.supervisor_id === id).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)));
+    const nodo = p => { const v = vendedorDe(p), h = hijos(p.id);
+        return `<li><button type="button" class="org-nodo" data-uid="${p.id}" data-periodo="${periodo || ''}">${avatarHtml(p.nombre || p.usuario, p.foto)}
+            <span><span class="fw-semibold">${esc(p.nombre || p.usuario)}</span>
+            <span class="d-block small text-muted">${ROLES[p.rol] || 'Vendedor'}${norm(p.tienda) !== norm(bodega) ? ` · ${esc(p.tienda || 'sin bodega')}` : ''} ${badgeNueva(v)}${h.length ? ` · ${h.length} a cargo` : ''}</span></span></button>
+            ${h.length ? `<ul>${h.map(nodo).join('')}</ul>` : ''}</li>`; };
+    const raices = deBodega.filter(p => !p.supervisor_id || !ids.has(p.supervisor_id));
+    const jefes = raices.filter(p => hijos(p.id).length), solos = raices.filter(p => !hijos(p.id).length);
+    cont.innerHTML = `<ul>${jefes.map(nodo).join('')}</ul>`
+        + (solos.length ? `<div class="small text-muted mt-2 mb-1">${jefes.length ? 'Sin supervisora asignada' : 'Equipo'}</div><ul>${solos.map(nodo).join('')}</ul>` : '');
+}
+
+// ---- Ficha de una persona (clic en el organigrama)
+let fichaModal;
+function abrirFicha(uid, periodo) {
+    const [desde, hasta] = periodo === 'mes' || !periodo ? [hoyISO().slice(0, 8) + '01', hoyISO()] : rangoPeriodo();
+    run(async () => {
+        const r = ok(await sb.rpc('resumen_usuario', { p_usuario: uid, p_desde: desde, p_hasta: hasta }));
+        const p = perfiles.find(x => x.id === uid) || {}, v = vendedorDe(p);
+        fichaModal ??= new bootstrap.Modal($('fichaModal'));
+        $('fichaCabecera').innerHTML = `${avatarHtml(r.usuario, r.foto, 'avatar-xl')}<div><h5 class="modal-title mb-0" id="fichaTitulo">${esc(r.usuario)}</h5>
+            <div class="small text-muted">${ROLES[r.rol] || 'Vendedor'} · ${esc(r.tienda || 'sin bodega')}${p.supervisor_id ? ` · a cargo de ${esc(nombreUsuario(p.supervisor_id))}` : ''}</div>
+            <div class="small">${r.fecha_ingreso ? `Ingresó el ${fmtFecha(r.fecha_ingreso)} ${badgeNueva(v)}` : ''}${r.vendedor ? ` · vendedor ${esc(r.vendedor)}` : ' · <span class="text-warning-emphasis">sin vendedor vinculado</span>'}</div></div>`;
+        $('fichaPeriodo').textContent = `Del ${fmtFecha(r.desde || desde)} al ${fmtFecha(r.hasta || hasta)}`;
+        const k = (t, val, sub = '') => `<div class="col-6 col-md-3"><div class="border rounded p-2 h-100"><div class="small text-muted">${t}</div><div class="fw-semibold">${val}</div><div class="small text-muted">${sub}</div></div></div>`;
+        const cumpl = r.cumplimiento != null ? num(r.cumplimiento) : null;
+        $('fichaKpis').innerHTML = !r.vendedor ? k('Cuentas por cobrar', fmtQ(r.cartera?.por_cobrar), `${r.cartera?.clientes || 0} cliente(s)`)
+            : k('Vendido', fmtQ(r.ventas_q), `${fmtG(r.ventas_gr)} · ${r.pedidos} pedido(s)`)
+            + k('Precio promedio', r.precio_gramo != null ? `${fmtQ(r.precio_gramo)}/g` : '—', 'del gramo de oro')
+            + k('Cobrado', fmtQ(num(r.cobrado) + num(r.contado)), `${r.pagos} abono(s)${num(r.contado) ? ` + ${fmtQ(r.contado)} de contado` : ''}`)
+            + k('Comisión', fmtQ(r.comision), cumpl != null ? `cumplimiento ${fmtPct(cumpl)}` : '')
+            + k('Meta', num(r.meta) ? fmtQ(r.meta) : 'sin meta', num(r.meta) ? `avance ${fmtPct((num(r.cobrado) + num(r.contado)) / num(r.meta) * 100)}` : '')
+            + k('Cuentas por cobrar', fmtQ(r.cartera?.por_cobrar), `${r.cartera?.clientes || 0} cliente(s) con saldo`)
+            + k('Efectivo en caja', fmtQ(r.caja), '')
+            + k('Clientes atendidos', r.clientes, 'en el periodo');
+        $('fichaDetalle').innerHTML = (r.detalle_comision || []).map(x => `<tr><td>${esc(x.esquema)}</td><td class="num">${x.ventas_q != null ? fmtQ(x.ventas_q) : '—'}</td>
+            <td class="num">${x.precio != null ? `desde ${fmtQ(x.precio)}/g` : x.cumplimiento != null ? fmtPct(x.cumplimiento) : '—'}</td>
+            <td class="num">${x.pct != null ? fmtPct(x.pct) : '—'}</td><td class="num fw-semibold">${fmtQ(x.comision)}</td></tr>`).join('')
+            || '<tr><td colspan="5" class="text-muted">Sin comisión en el periodo.</td></tr>';
+        fichaModal.show();
+    });
+}
+
+// ---- Top vendedoras gamificado (solo posiciones)
+async function cargarTop(hasta) {
+    const mes = String(hasta || hoyISO()).slice(0, 8) + '01';
+    const { data, error } = await sb.rpc('ranking_gamificado', { p_mes: mes });
+    $('intRanking').classList.toggle('d-none', !!error);
+    if (error) return;
+    const mov = r => r.posicion_anterior == null ? '<span class="mov mov-nueva">★ Nueva en el ranking</span>'
+        : Number(r.posicion_anterior) > Number(r.posicion) ? `<span class="mov mov-sube">▲ subió ${Number(r.posicion_anterior) - Number(r.posicion)}</span>`
+        : Number(r.posicion_anterior) < Number(r.posicion) ? `<span class="mov mov-baja">▼ bajó ${Number(r.posicion) - Number(r.posicion_anterior)}</span>`
+        : '<span class="mov mov-igual">= mismo lugar</span>';
+    const top = data.filter(r => Number(r.posicion) <= 5), por = n => top.find(r => Number(r.posicion) === n);
+    const col = n => { const r = por(n); if (!r) return `<div class="podio-col podio-${n}"><div class="podio-base opacity-25">${n}</div></div>`;
+        return `<div class="podio-col podio-${n}">${n === 1 ? '<div class="fs-4" aria-hidden="true">👑</div>' : ''}${avatarHtml(r.vendedor, r.foto, 'avatar-xl')}
+            <div class="fw-semibold small mt-1 ${r.es_mio ? 'text-primary' : ''}">${esc(r.vendedor)}${r.es_mio ? ' (usted)' : ''}</div>
+            <div class="small text-muted">${esc(r.tienda || '')}</div>${mov(r)}<div class="podio-base">${n}</div></div>`; };
+    $('topPodio').innerHTML = top.length ? col(2) + col(1) + col(3) : '<div class="text-muted small">Todavía no hay cobros este mes.</div>';
+    const fila = r => `<li class="d-flex align-items-center gap-2 py-2 border-bottom ${r.es_mio ? 'bg-warning-subtle rounded px-1' : ''}">
+        <span class="fw-bold text-muted" style="width: 1.8rem">${r.posicion}°</span>${avatarHtml(r.vendedor, r.foto)}
+        <span class="flex-grow-1"><span class="fw-semibold">${esc(r.vendedor)}</span>${r.es_mio ? ' <span class="badge text-bg-warning">usted</span>' : ''}<span class="d-block small text-muted">${esc(r.tienda || '')}</span></span>${mov(r)}</li>`;
+    const yo = data.find(r => r.es_mio && Number(r.posicion) > 5);
+    $('rankLista').innerHTML = top.filter(r => Number(r.posicion) > 3).map(fila).join('') + (yo ? `<li class="text-muted small pt-2">Su lugar:</li>${fila(yo)}` : '');
+    $('rankPeriodo').textContent = `· ${nombreMes(mes)}`;
+}
+
+// ---- Rangos permitidos de negociación
+async function cargarRangoHoy() {
+    const { data } = await sb.from('rangos_negociacion').select('*').eq('fecha', hoyISO()).maybeSingle();
+    rangoHoy = data || null;
+    const txt = rangoHoy ? `Rango permitido hoy: <b>${fmtQ(rangoHoy.precio_minimo)}</b> a <b>${fmtQ(rangoHoy.precio_maximo)}</b> por gramo de oro${rangoHoy.nota ? ` · ${esc(rangoHoy.nota)}` : ''}` : '';
+    $('intRango').classList.toggle('d-none', !rangoHoy);
+    $('intRango').innerHTML = rangoHoy ? `<i class="bi bi-arrows-collapse-vertical me-1"></i>${txt} <span class="small text-muted">(se actualiza en tiempo real)</span>` : '';
+    $('rangoNotaVenta').classList.toggle('d-none', !rangoHoy);
+    $('rangoNotaVenta').innerHTML = rangoHoy ? `<i class="bi bi-arrows-collapse-vertical me-1"></i>${txt}.` : '';
+}
+
+function iniciarRangosVivo() {
+    cargarRangoHoy();
+    try {
+        rangosCanal = sb.channel('rangos-negociacion')
+            .on('postgres_changes', { event: '*', schema: CFG.SCHEMA || 'tiendaariga', table: 'rangos_negociacion' }, () => { cargarRangoHoy(); if ($('rangos').classList.contains('active')) cargarRangos(); })
+            .subscribe();
+    } catch { /* sin tiempo real: queda la consulta periódica */ }
+    setInterval(cargarRangoHoy, 60000);
+}
+
+function lineasFueraRango(lineas) {
+    if (!rangoHoy) return [];
+    return lineas.filter(l => unidadDeTipo((maestros.tipos || []).find(x => x.nombre === l.producto) || {}) === 'GRAMOS' && num(l.cantidad) > 0)
+        .map(l => ({ l, p: num(l.valorTotal) / num(l.cantidad) }))
+        .filter(x => x.p < num(rangoHoy.precio_minimo) - 0.005 || x.p > num(rangoHoy.precio_maximo) + 0.005)
+        .map(x => `• ${x.l.producto}: ${fmtQ(x.p)}/g (permitido ${fmtQ(rangoHoy.precio_minimo)} a ${fmtQ(rangoHoy.precio_maximo)})`);
+}
+
+let rangosLista = [];
+function registrarRangos() {
+    $('rangos-tab').addEventListener('shown.bs.tab', cargarRangos);
+    $('rangoForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const min = num($('rangoMin').value), max = num($('rangoMax').value);
+        if (max < min) { showAlert('El precio máximo no puede ser menor que el mínimo.', 'warning'); return; }
+        run(async () => {
+            ok(await sb.rpc('guardar_rango_negociacion', { p_fecha: $('rangoFecha').value, p_minimo: min, p_maximo: max, p_nota: $('rangoNota').value.trim() || null }));
+            showAlert(`Rango del ${fmtFecha($('rangoFecha').value)} guardado: ${fmtQ(min)} a ${fmtQ(max)} por gramo.`, 'success');
+            await cargarRangos(); await cargarRangoHoy();
+        });
+    });
+    $('rangoCopiar').addEventListener('click', () => {
+        const ant = rangosLista.find(r => String(r.fecha).slice(0, 10) < $('rangoFecha').value);
+        if (!ant) { showAlert('No hay un rango anterior para copiar.', 'info'); return; }
+        $('rangoMin').value = num(ant.precio_minimo); $('rangoMax').value = num(ant.precio_maximo); $('rangoNota').value = ant.nota || '';
+    });
+    $('rangosBody').addEventListener('click', e => {
+        const b = e.target.closest('[data-rango]'); if (!b) return;
+        const r = rangosLista.find(x => String(x.fecha).slice(0, 10) === b.dataset.fecha);
+        if (b.dataset.rango === 'editar') { $('rangoFecha').value = b.dataset.fecha; $('rangoMin').value = num(r.precio_minimo); $('rangoMax').value = num(r.precio_maximo); $('rangoNota').value = r.nota || ''; $('rangoMin').focus(); }
+        if (b.dataset.rango === 'borrar' && confirm(`¿Borrar el rango del ${fmtFecha(b.dataset.fecha)}?`))
+            run(async () => { ok(await sb.rpc('eliminar_rango_negociacion', { p_fecha: b.dataset.fecha })); await cargarRangos(); await cargarRangoHoy(); showAlert('Rango borrado', 'success'); });
+    });
+}
+
+async function cargarRangos() {
+    if (!$('rangoFecha').value) $('rangoFecha').value = hoyISO();
+    const desde = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+    const { data, error } = await sb.from('rangos_negociacion').select('*').gte('fecha', desde).order('fecha', { ascending: false });
+    if (error) { $('rangosBody').innerHTML = `<tr><td colspan="6" class="text-danger">${/rangos_negociacion/.test(error.message) ? 'Falta ejecutar el script 44 en Supabase.' : esc(error.message)}</td></tr>`; return; }
+    rangosLista = data;
+    $('rangosBody').innerHTML = data.map(r => { const f = String(r.fecha).slice(0, 10);
+        return `<tr${f === hoyISO() ? ' class="table-warning"' : ''}><td class="fw-semibold">${fmtFecha(f)}${f === hoyISO() ? ' <span class="badge text-bg-warning">hoy</span>' : ''}</td>
+        <td class="num">${fmtQ(r.precio_minimo)}</td><td class="num">${fmtQ(r.precio_maximo)}</td><td class="small">${esc(r.nota)}</td>
+        <td class="small text-muted">${fmtFechaHora(r.updated_at)}</td>
+        <td class="text-end text-nowrap"><button type="button" class="btn btn-outline-secondary btn-sm" data-rango="editar" data-fecha="${f}" title="Editar" aria-label="Editar"><i class="bi bi-pencil"></i></button>
+          <button type="button" class="btn btn-outline-danger btn-sm" data-rango="borrar" data-fecha="${f}" title="Borrar" aria-label="Borrar"><i class="bi bi-trash"></i></button></td></tr>`; }).join('')
+        || '<tr><td colspan="6" class="text-muted">Todavía no hay rangos.</td></tr>';
+}
+
+// ---- Filtro de vendedores de Inteligencia según la bodega (con su superior)
+function poblarIntVendedor() {
+    const bodega = $('intBodega').value, prev = $('intVendedor').value;
+    const base = perfiles.filter(p => p.activo && p.rol !== 'admin' && (esAdmin() || p.id === perfil.id || p.supervisor_id === perfil.id));
+    const lista = bodega ? base.filter(p => norm(p.tienda) === norm(bodega)) : base;
+    const sup = id => perfiles.find(x => x.id === id);
+    const etiqueta = p => `${esc(p.nombre || p.usuario)}${p.id === perfil.id ? ' (yo)' : ''}${p.supervisor_id ? ` — a cargo de ${esc(sup(p.supervisor_id)?.nombre || '')}` : ''}`;
+    // Equipos: supervisoras que tienen gente en esta bodega (o todas sin bodega)
+    const sups = esAdmin() ? perfiles.filter(s => s.activo && lista.some(p => p.supervisor_id === s.id)) : [];
+    let html = `<option value="">${bodega ? `Toda la bodega ${esc(bodega)}` : esAdmin() ? 'Todos' : 'Todo mi equipo'}</option>`;
+    if (sups.length) html += `<optgroup label="Equipos (jerarquía)">${sups.map(s => `<option value="eq:${s.id}">Equipo de ${esc(s.nombre || s.usuario)} (${perfiles.filter(p => p.supervisor_id === s.id).length + 1})</option>`).join('')}</optgroup>`;
+    if (bodega) {
+        const grupos = {};
+        lista.forEach(p => (grupos[p.supervisor_id ? (sup(p.supervisor_id)?.nombre || 'Otra supervisora') : (p.rol === 'supervisor' ? 'Supervisoras' : 'Sin supervisora')] ??= []).push(p));
+        html += Object.entries(grupos).map(([g, ps]) => `<optgroup label="${esc(g === 'Supervisoras' || g === 'Sin supervisora' ? g : `A cargo de ${g}`)}">${ps.map(p => `<option value="${p.id}">${etiqueta(p)}</option>`).join('')}</optgroup>`).join('');
+    } else {
+        html += (sups.length ? '<optgroup label="Personas">' : '') + lista.map(p => `<option value="${p.id}">${etiqueta(p)}</option>`).join('') + (sups.length ? '</optgroup>' : '');
+    }
+    $('intVendedor').innerHTML = html;
+    $('intVendedor').value = [...$('intVendedor').options].some(o => o.value === prev) ? prev : '';
 }
 
 function renderInteligencia() {
