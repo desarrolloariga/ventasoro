@@ -5222,7 +5222,7 @@ function subirFoto(uid) {
         if (f.size > 3 * 1024 * 1024) { showAlert('La foto pesa más de 3 MB.', 'warning'); return; }
         run(async () => {
             const ruta = `${uid}-${Date.now()}.${(f.name.split('.').pop() || 'jpg').toLowerCase()}`;
-            ok(await sb.storage.from('fotos').upload(ruta, f, { contentType: f.type, upsert: true }));
+            ok(await sb.storage.from('fotos').upload(ruta, f, { contentType: f.type, upsert: false }));
             ok(await sb.from('perfiles').update({ foto: ruta }).eq('id', uid));
             await cargarPerfiles();
             loadUsuarios();
