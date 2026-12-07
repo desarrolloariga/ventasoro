@@ -2488,6 +2488,7 @@ function registrarVerificacion() {
     $('verPendiente').addEventListener('click', () => verificarGrupo(verActual, 'PENDIENTE', $('verNota').value));
     $('verAdjuntar').addEventListener('change', e => { if (e.target.files[0]) adjuntarComprobanteAdmin(e.target.files[0]); e.target.value = ''; });
     $('verBancoGuardar').addEventListener('click', cambiarBancoPago);
+    $('verExcel').addEventListener('click', exportVerificacion);
 }
 
 function cargarVerificacion() {
@@ -2609,6 +2610,23 @@ function adjuntarComprobanteAdmin(archivo) {
         showAlert('Comprobante adjuntado', 'success');
         cargarVerificacion();
     });
+}
+
+// Exporta lo que se ve con los filtros (un renglón por pago; las partes de un recibo van juntas)
+function exportVerificacion() {
+    const ESTADO = { PENDIENTE: 'Pendiente', VALIDADO: 'Validado', RECHAZADO: 'Rechazado' };
+    const estado = $('verEstado').selectedOptions[0]?.textContent || 'Todos';
+    exportarExcel(`Verificacion_pagos_${estado}`, 'Pagos', verificacionFiltrada().map(g => ({
+        'Fecha de pago': aFecha(g.fecha), 'Registró': g.registro, 'Código cliente': cod(g.cliente_id), 'Cliente': g.cliente,
+        'Método / banco': g.metodo, 'Boleta / recibo': g.boleta, 'Valor': num(g.valor),
+        'Envíos': g.filas.map(f => f.envio || '—').join(', '),
+        'Detalle por envío': g.filas.length > 1 ? g.filas.map(f => `${f.envio || '—'}: ${fmtQ(f.valor_pagado)}`).join('; ') : '',
+        'Comprobante': g.comprobante ? 'Sí' : 'No', 'Estado': ESTADO[g.estado] || g.estado,
+        'Verificado por': g.verificado || '', 'Verificado el (Guatemala)': g.verificado_en ? fechaHoraGT(g.verificado_en) : '',
+        'Nota de verificación': g.nota || '', 'Observaciones': g.obs || '',
+        'Registrado el (Guatemala)': g.creado ? fechaHoraGT(g.creado) : '',
+        'Banco corregido': g.cambios.length ? g.cambios.map(c => `${c.metodo_anterior || '—'} → ${c.metodo_nuevo || '—'} (${fechaHoraGT(c.cambiado_en)}, ${c.cambiado_por_nombre || ''}: ${c.motivo})`).join('; ') : '',
+    })));
 }
 
 // ---- Cambio de banco de un pago (admin, con motivo; queda en la bitácora)
