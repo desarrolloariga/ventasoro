@@ -426,6 +426,35 @@
         </div>
     </div>
 
+    <!-- Gestión de clientes: borrar o unir -->
+    <div class="modal fade" id="gcModal" tabindex="-1" aria-labelledby="gcTitulo" aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="gcTitulo">Cliente</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="gcInfo" class="small mb-3"></div>
+                    <div id="gcUnirGrupo" class="d-none mb-3">
+                        <label class="form-label fw-semibold" for="gcDestinoBuscar">Cliente correcto (recibe las ventas, pagos y devoluciones)</label>
+                        <div id="gcSugeridos" class="mb-2"></div>
+                        <input type="text" class="form-control" id="gcDestinoBuscar" placeholder="Buscar por código, nombre, DPI, NIT o teléfono...">
+                        <div class="list-group mt-1" id="gcDestinoLista" style="max-height: 220px; overflow-y: auto;"></div>
+                        <div class="alert alert-secondary py-2 mt-2 mb-0 d-none" id="gcDestinoSel"></div>
+                    </div>
+                    <label class="form-label fw-semibold" for="gcMotivo">Motivo (obligatorio)</label>
+                    <input type="text" class="form-control" id="gcMotivo" maxlength="300" placeholder="Ej. cliente duplicado, mismo DPI">
+                    <div class="form-text" id="gcAyuda"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="button" class="btn btn-danger" id="gcConfirmar">Confirmar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Ficha de una persona (organigrama) -->
     <div class="modal fade" id="fichaModal" tabindex="-1" aria-labelledby="fichaTitulo" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
@@ -470,7 +499,7 @@
               </div>
               <div class="menu-grupo">
                 <button type="button" class="menu-rotulo" aria-expanded="true" data-grupo="ADMINISTRACIÓN"><span>ADMINISTRACIÓN</span><i class="bi bi-chevron-down"></i></button>
-                <button class="nav-link menu-item" id="maestros-tab" data-bs-toggle="tab" data-bs-target="#maestros" type="button" role="tab" data-titulo="Maestros" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-sliders"></i><span class="menu-texto">Maestros</span></button><button class="nav-link menu-item" id="productos-tab" data-bs-toggle="tab" data-bs-target="#productos" type="button" role="tab" data-titulo="Productos" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-gem"></i><span class="menu-texto">Productos</span></button><button class="nav-link menu-item solo-admin d-none" id="usuarios-tab" data-bs-toggle="tab" data-bs-target="#usuarios" type="button" role="tab" data-titulo="Usuarios" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-person-gear"></i><span class="menu-texto">Usuarios</span></button><button class="nav-link menu-item solo-admin d-none" id="jerarquias-tab" data-bs-toggle="tab" data-bs-target="#jerarquias" type="button" role="tab" data-titulo="Jerarquías" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-diagram-3"></i><span class="menu-texto">Jerarquías</span></button><button class="nav-link menu-item solo-admin d-none" id="verificacion-tab" data-bs-toggle="tab" data-bs-target="#verificacion" type="button" role="tab" data-titulo="Verificación de pagos" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-patch-check"></i><span class="menu-texto">Verificación de pagos</span><span class="menu-insignia d-none" id="badgeVerificacion"></span></button><button class="nav-link menu-item solo-admin d-none" id="aprobcaja-tab" data-bs-toggle="tab" data-bs-target="#aprobcaja" type="button" role="tab" data-titulo="Aprobar movimientos de efectivo" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-cash-stack"></i><span class="menu-texto">Aprobar efectivo</span><span class="menu-insignia d-none" id="badgeAprobMenu"></span></button><button class="nav-link menu-item solo-admin d-none" id="rangos-tab" data-bs-toggle="tab" data-bs-target="#rangos" type="button" role="tab" data-titulo="Rangos permitidos de negociación" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-arrows-collapse-vertical"></i><span class="menu-texto">Rangos de negociación</span></button><button class="nav-link menu-item solo-admin d-none" id="datos-tab" data-bs-toggle="tab" data-bs-target="#datos" type="button" role="tab" data-titulo="Datos en bruto" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-database"></i><span class="menu-texto">Datos</span></button>
+                <button class="nav-link menu-item" id="maestros-tab" data-bs-toggle="tab" data-bs-target="#maestros" type="button" role="tab" data-titulo="Maestros" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-sliders"></i><span class="menu-texto">Maestros</span></button><button class="nav-link menu-item" id="productos-tab" data-bs-toggle="tab" data-bs-target="#productos" type="button" role="tab" data-titulo="Productos" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-gem"></i><span class="menu-texto">Productos</span></button><button class="nav-link menu-item solo-admin d-none" id="usuarios-tab" data-bs-toggle="tab" data-bs-target="#usuarios" type="button" role="tab" data-titulo="Usuarios" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-person-gear"></i><span class="menu-texto">Usuarios</span></button><button class="nav-link menu-item solo-admin d-none" id="gestclientes-tab" data-bs-toggle="tab" data-bs-target="#gestclientes" type="button" role="tab" data-titulo="Gestión de clientes" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-person-lines-fill"></i><span class="menu-texto">Gestión de clientes</span></button><button class="nav-link menu-item solo-admin d-none" id="jerarquias-tab" data-bs-toggle="tab" data-bs-target="#jerarquias" type="button" role="tab" data-titulo="Jerarquías" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-diagram-3"></i><span class="menu-texto">Jerarquías</span></button><button class="nav-link menu-item solo-admin d-none" id="verificacion-tab" data-bs-toggle="tab" data-bs-target="#verificacion" type="button" role="tab" data-titulo="Verificación de pagos" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-patch-check"></i><span class="menu-texto">Verificación de pagos</span><span class="menu-insignia d-none" id="badgeVerificacion"></span></button><button class="nav-link menu-item solo-admin d-none" id="aprobcaja-tab" data-bs-toggle="tab" data-bs-target="#aprobcaja" type="button" role="tab" data-titulo="Aprobar movimientos de efectivo" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-cash-stack"></i><span class="menu-texto">Aprobar efectivo</span><span class="menu-insignia d-none" id="badgeAprobMenu"></span></button><button class="nav-link menu-item solo-admin d-none" id="rangos-tab" data-bs-toggle="tab" data-bs-target="#rangos" type="button" role="tab" data-titulo="Rangos permitidos de negociación" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-arrows-collapse-vertical"></i><span class="menu-texto">Rangos de negociación</span></button><button class="nav-link menu-item solo-admin d-none" id="datos-tab" data-bs-toggle="tab" data-bs-target="#datos" type="button" role="tab" data-titulo="Datos en bruto" data-migaja="ADMINISTRACIÓN"><span class="rombo"></span><i class="bi bi-database"></i><span class="menu-texto">Datos</span></button>
               </div>
           </nav>
           <div class="usuario" id="userBox">
@@ -1812,6 +1841,44 @@
                       </table>
                     </div>
                     <div class="form-text">Al aprobar, el movimiento o el cobro pasa a la caja menor del vendedor y cambia su efectivo. Aprobar un cobro también lo deja <b>validado</b> en Verificación de pagos (y al revés). Al rechazar se pide el motivo y el vendedor lo ve. Lo que registra un administrador entra directo y no aparece aquí.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pestaña: Gestión de clientes (solo administradores): editar, borrar y unir duplicados -->
+            <div class="tab-pane fade" id="gestclientes" role="tabpanel">
+              <div class="mt-3">
+                <div class="card mb-3">
+                  <div class="card-body">
+                    <div class="row g-2 align-items-end">
+                      <div class="col-md-4"><label class="form-label" for="gcBuscar">Buscar</label><input type="text" class="form-control" id="gcBuscar" placeholder="Código, nombre, DPI, NIT, teléfono o correo..."></div>
+                      <div class="col-6 col-md-2"><label class="form-label" for="gcTipo">Tipo</label><select class="form-select" id="gcTipo"><option value="">Todos</option><option value="MINORISTA">Minoristas</option><option value="MAYORISTA">Mayoristas</option></select></div>
+                      <div class="col-6 col-md-2"><label class="form-label" for="gcDueno">Vendedor dueño</label><select class="form-select" id="gcDueno"></select></div>
+                      <div class="col-6 col-md-2"><label class="form-label" for="gcEstado">Mostrar</label><select class="form-select" id="gcEstado">
+                        <option value="">Todos</option><option value="sin">Sin movimientos</option><option value="con">Con movimientos</option><option value="dup">Posibles duplicados</option></select></div>
+                      <div class="col-6 col-md-2 text-md-end"><button type="button" class="btn btn-outline-secondary w-100" id="gcExcel"><i class="bi bi-file-earmark-excel"></i> Excel</button></div>
+                    </div>
+                    <div class="small text-muted mt-2" id="gcResumen"></div>
+                  </div>
+                </div>
+                <div class="card mb-3">
+                  <div class="card-body">
+                    <div class="table-responsive tabla-scroll"><table class="table table-sm table-hover align-middle mb-0">
+                      <thead class="table-light sticky-top"><tr><th class="num">Código</th><th>Nombre</th><th>Tipo</th><th>DPI</th><th>NIT</th><th>Teléfono</th><th>Departamento</th><th>Vendedor dueño</th>
+                        <th class="num">Pedidos</th><th class="num">Pagos</th><th class="num">Saldo</th><th>Última actividad</th><th></th></tr></thead>
+                      <tbody id="gcBody"></tbody>
+                    </table></div>
+                    <div class="form-text">Un cliente <strong>sin movimientos</strong> se puede borrar. Uno <strong>con movimientos</strong> (ventas, pagos o devoluciones) no se borra: se <strong>une</strong> con el cliente correcto, que recibe todos sus movimientos. Todo queda en la bitácora de abajo.</div>
+                  </div>
+                </div>
+                <div class="card">
+                  <div class="card-header card-header-custom"><i class="bi bi-journal-text me-2"></i> Bitácora de clientes borrados y unidos</div>
+                  <div class="card-body">
+                    <div class="table-responsive tabla-scroll"><table class="table table-sm align-middle mb-0">
+                      <thead class="table-light sticky-top"><tr><th>Fecha y hora (Guatemala)</th><th>Acción</th><th>Cliente</th><th>Unido a</th><th>Movimientos pasados</th><th>Motivo</th><th>Usuario</th></tr></thead>
+                      <tbody id="gcBitBody"></tbody>
+                    </table></div>
                   </div>
                 </div>
               </div>

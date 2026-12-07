@@ -496,6 +496,7 @@ function registrarEventos() {
     registrarPlanes();
     registrarAprobacionCaja();
     registrarRangos();
+    registrarGestionClientes();
     $('intOrgArbol').addEventListener('click', e => { const b = e.target.closest('.org-nodo'); if (b) abrirFicha(b.dataset.uid, 'periodo'); });
     $('jerOrg').addEventListener('click', e => { const b = e.target.closest('.org-nodo'); if (b) abrirFicha(b.dataset.uid, 'mes'); });
     $('jerBodega').addEventListener('change', () => run(async () => { if (!perfiles.length) await cargarPerfiles(); renderOrganigrama($('jerOrg'), $('jerBodega').value, 'mes'); }));
@@ -700,6 +701,8 @@ function saveNewClient() {
         recordarConsecutivo(c);
         if (origenModalCliente === 'venta') {
             ponerClienteEnVenta(c);
+        } else if (origenModalCliente === 'gestion') {
+            cargarGestionClientes();
         } else {
             // Al reasignarlo a un vendedor con rango, el cliente puede cambiar de código
             const i = fullClientesData.findIndex(x => x.id === (id ? Number(id) : c.id));
@@ -2153,6 +2156,181 @@ function exportClientes() {
         'Teléfono': c.telefono, 'Otro teléfono': c.telefono2, 'Correo': c.correo, 'Dirección': c.direccion,
         'Departamento': c.departamento, 'Fecha de nacimiento': aFecha(c.fecha_nacimiento),
         'Referencia anterior': c.codigo_cliente, ...(veEquipo() ? { 'Responsable': nombreUsuario(c.creado_por) } : {}),
+    })));
+}
+
+// ---------------------------------------------------------------- gestión de clientes (admin): editar, borrar y unir duplicados
+let gcFilas = [], gcModal, gcActual = null, gcModo = 'borrar', gcDestino = null, gcDup = {};
+const gcNombre = v => sinTildes(v).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const gcDigitos = v => String(v ?? '').replace(/\D/g, '');
+
+function registrarGestionClientes() {
+    gcModal = new bootstrap.Modal($('gcModal'));
+    $('gestclientes-tab').addEventListener('shown.bs.tab', cargarGestionClientes);
+    $('gcBuscar').addEventListener('input', renderGestionClientes);
+    ['gcTipo', 'gcDueno', 'gcEstado'].forEach(id => $(id).addEventListener('change', renderGestionClientes));
+    $('gcExcel').addEventListener('click', exportGestionClientes);
+    $('gcBody').addEventListener('click', e => {
+        const b = e.target.closest('[data-gc]');
+        if (!b) return;
+        const c = gcFilas.find(x => x.id === Number(b.dataset.id));
+        if (b.dataset.gc === 'editar') abrirModalCliente(c, 'gestion'); else abrirGcModal(c, b.dataset.gc);
+    });
+    $('gcDestinoBuscar').addEventListener('input', renderGcDestinos);
+    $('gcModal').addEventListener('click', e => { const b = e.target.closest('[data-destino]'); if (b) elegirGcDestino(Number(b.dataset.destino)); });
+    $('gcConfirmar').addEventListener('click', confirmarGc);
+}
+
+function cargarGestionClientes() {
+    run(async () => {
+        const [cl, mov, bit] = await Promise.all([
+            fetchAll(() => sb.from('clientes').select('*').order('id')),
+            fetchAll(() => sb.rpc('gestion_clientes').order('id')),
+            sb.from('clientes_eliminados_detalle').select('*').order('eliminado_en', { ascending: false }).limit(300).then(ok),
+            cargarPerfiles(),
+        ]);
+        const m = Object.fromEntries(mov.map(x => [x.id, x]));
+        gcFilas = cl.map(c => ({ ...c, mov: m[c.id] || { pedidos: 0, lineas: 0, pagos: 0, devoluciones: 0, saldo: 0 } }));
+        gcFilas.forEach(c => { c.movs = c.mov.lineas + c.mov.pagos + c.mov.devoluciones; });
+        // Posibles duplicados: mismo DPI, mismo NIT (no CF) o mismo nombre
+        const grupos = {};
+        gcFilas.forEach(c => {
+            const claves = [];
+            const dpi = gcDigitos(c.dpi); if (dpi.length >= 6) claves.push('dpi:' + dpi);
+            const nit = gcNombre(c.nit).replace(/ /g, ''); if (nit.length >= 3 && !['cf', 'c f', 'consumidorfinal'].includes(nit)) claves.push('nit:' + nit);
+            const nom = gcNombre(c.nombre); if (nom.length >= 5) claves.push('nom:' + nom);
+            claves.forEach(k => (grupos[k] ??= []).push(c.id));
+        });
+        gcDup = {};
+        Object.values(grupos).filter(l => l.length > 1).forEach(l => l.forEach(id => {
+            gcDup[id] ??= new Set();
+            l.forEach(o => { if (o !== id) gcDup[id].add(o); });
+        }));
+        const d = $('gcDueno').value;
+        $('gcDueno').innerHTML = '<option value="">Todos</option><option value="__sin">(sin asignar)</option>'
+            + perfiles.map(p => `<option value="${p.id}">${esc(p.nombre || p.usuario)}</option>`).join('');
+        $('gcDueno').value = [...$('gcDueno').options].some(o => o.value === d) ? d : '';
+        renderGestionClientes();
+        $('gcBitBody').innerHTML = bit.map(b => `<tr>
+            <td class="text-nowrap">${fechaHoraGT(b.eliminado_en)}</td>
+            <td>${b.accion === 'UNIDO' ? '<span class="badge text-bg-info">Unido</span>' : '<span class="badge text-bg-danger">Borrado</span>'}</td>
+            <td><span class="text-muted">${esc(b.cliente_id)}</span> ${esc(b.nombre)}${b.datos?.dpi ? `<div class="small text-muted">DPI ${esc(b.datos.dpi)}</div>` : ''}</td>
+            <td>${b.unido_a ? `<span class="text-muted">${esc(b.unido_a)}</span> ${esc(b.unido_a_nombre)}` : '—'}</td>
+            <td class="small">${b.movidos ? `${b.movidos.ventas} línea(s) de venta, ${b.movidos.pagos} pago(s), ${b.movidos.devoluciones} devolución(es)` : '—'}</td>
+            <td>${esc(b.motivo)}</td><td>${esc(b.eliminado_por_nombre || '')}</td></tr>`).join('')
+            || '<tr><td colspan="7" class="text-muted">Todavía no se ha borrado ni unido ningún cliente.</td></tr>';
+    });
+}
+
+function gestionFiltrada() {
+    const q = norm($('gcBuscar').value), tipo = $('gcTipo').value, due = $('gcDueno').value, est = $('gcEstado').value;
+    return gcFilas.filter(c => (!tipo || c.tipo_cliente === tipo)
+        && (!due || (due === '__sin' ? !c.creado_por : c.creado_por === due))
+        && (!est || (est === 'sin' ? !c.movs : est === 'con' ? c.movs > 0 : !!gcDup[c.id]))
+        && (!q || String(c.id).includes(q) || [c.nombre, c.dpi, c.nit, c.telefono, c.telefono2, c.correo].some(v => norm(v).includes(q))));
+}
+
+function renderGestionClientes() {
+    const d = gestionFiltrada();
+    // Duplicados juntos para revisarlos uno al lado del otro
+    if ($('gcEstado').value === 'dup') d.sort((a, b) => gcNombre(a.nombre).localeCompare(gcNombre(b.nombre)) || a.id - b.id);
+    const sinMov = gcFilas.filter(c => !c.movs).length, dups = Object.keys(gcDup).length;
+    $('gcResumen').textContent = `${gcFilas.length} clientes · ${sinMov} sin movimientos · ${dups} posibles duplicados · se muestran ${Math.min(d.length, 1500)} de ${d.length}`;
+    $('gcBody').innerHTML = d.slice(0, 1500).map(c => `<tr>
+        <td class="num fw-semibold">${c.id}</td>
+        <td>${esc(c.nombre)}${gcDup[c.id] ? ` <span class="badge text-bg-warning" title="Mismo DPI, NIT o nombre que: ${[...gcDup[c.id]].join(', ')}">posible duplicado de ${[...gcDup[c.id]].slice(0, 3).join(', ')}</span>` : ''}</td>
+        <td>${c.tipo_cliente === 'MAYORISTA' ? '<span class="badge text-bg-warning">Mayorista</span>' : '<span class="badge text-bg-light">Minorista</span>'}</td>
+        <td>${esc(c.dpi)}</td><td>${esc(c.nit)}</td><td>${esc([c.telefono, c.telefono2].filter(Boolean).join(' / '))}</td><td>${esc(c.departamento)}</td>
+        <td>${c.creado_por ? esc(nombreUsuario(c.creado_por)) : '<span class="text-muted">—</span>'}</td>
+        <td class="num">${c.mov.pedidos || ''}</td><td class="num">${c.mov.pagos || ''}</td>
+        <td class="num ${num(c.mov.saldo) > 0.005 ? 'fw-semibold' : 'text-muted'}">${c.movs ? fmtQ(c.mov.saldo) : ''}</td>
+        <td>${c.mov.ultima_actividad ? fmtFecha(c.mov.ultima_actividad) : '<span class="text-muted small">sin movimientos</span>'}</td>
+        <td class="text-end text-nowrap">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-gc="editar" data-id="${c.id}" title="Editar"><i class="bi bi-pencil"></i></button>
+          <button type="button" class="btn btn-outline-primary btn-sm" data-gc="unir" data-id="${c.id}" title="Unir con otro cliente (duplicado)"><i class="bi bi-intersect"></i></button>
+          ${c.movs ? '' : `<button type="button" class="btn btn-outline-danger btn-sm" data-gc="borrar" data-id="${c.id}" title="Borrar"><i class="bi bi-trash"></i></button>`}
+        </td></tr>`).join('') || '<tr><td colspan="13" class="text-muted">No hay clientes con estos filtros.</td></tr>';
+}
+
+const gcTextoMov = c => c.movs
+    ? `${c.mov.pedidos} pedido(s) (${c.mov.lineas} línea(s) de venta), ${c.mov.pagos} pago(s), ${c.mov.devoluciones} devolución(es) · saldo ${fmtQ(c.mov.saldo)}`
+    : 'Sin movimientos';
+
+function abrirGcModal(c, modo) {
+    gcActual = c; gcModo = modo; gcDestino = null;
+    $('gcTitulo').textContent = modo === 'unir' ? `Unir el cliente ${c.id} con otro` : `Borrar el cliente ${c.id}`;
+    const fila = (a, b) => `<div class="d-flex justify-content-between gap-2 border-bottom py-1"><span class="text-muted">${a}</span><span class="text-end fw-semibold">${b}</span></div>`;
+    $('gcInfo').innerHTML = fila('Cliente', `${c.id} · ${esc(c.nombre)}`) + fila('DPI / NIT', `${esc(c.dpi || '—')} / ${esc(c.nit || '—')}`)
+        + fila('Teléfono', esc([c.telefono, c.telefono2].filter(Boolean).join(' / ') || '—')) + fila('Vendedor dueño', esc(nombreUsuario(c.creado_por) || '—'))
+        + fila('Movimientos', gcTextoMov(c));
+    $('gcUnirGrupo').classList.toggle('d-none', modo !== 'unir');
+    $('gcMotivo').value = ''; $('gcDestinoBuscar').value = '';
+    $('gcSugeridos').innerHTML = gcDup[c.id]
+        ? '<div class="small text-muted mb-1">Posibles duplicados:</div>' + [...gcDup[c.id]].map(id => gcFilas.find(x => x.id === id)).filter(Boolean)
+            .map(o => `<button type="button" class="btn btn-sm btn-outline-warning me-1 mb-1" data-destino="${o.id}">${o.id} · ${esc(o.nombre)}</button>`).join('')
+        : '';
+    renderGcDestinos(); mostrarGcDestino();
+    $('gcAyuda').textContent = modo === 'unir'
+        ? `Las ventas, pagos y devoluciones de ${c.nombre} pasan al cliente correcto, y ${c.nombre} se borra. Queda en la bitácora con su usuario y la hora.`
+        : 'El cliente se borra y queda una copia de sus datos en la bitácora con su usuario y la hora.';
+    $('gcConfirmar').textContent = modo === 'unir' ? 'Unir y borrar el duplicado' : 'Borrar cliente';
+    gcModal.show();
+}
+
+function renderGcDestinos() {
+    const q = norm($('gcDestinoBuscar').value);
+    $('gcDestinoLista').innerHTML = !q ? '' : gcFilas.filter(o => o.id !== gcActual?.id
+            && (String(o.id).includes(q) || [o.nombre, o.dpi, o.nit, o.telefono].some(v => norm(v).includes(q))))
+        .slice(0, 30).map(o => `<button type="button" class="list-group-item list-group-item-action" data-destino="${o.id}">
+            <span class="badge text-bg-secondary me-2">${o.id}</span>${esc(o.nombre)} <small class="text-muted ms-1">${esc(o.dpi || o.nit || o.telefono || '')} · ${esc(nombreUsuario(o.creado_por) || 'sin dueño')}</small></button>`).join('')
+        || '<div class="small text-muted p-2">Ningún cliente coincide.</div>';
+}
+
+function elegirGcDestino(id) {
+    gcDestino = gcFilas.find(x => x.id === id) || null;
+    $('gcDestinoLista').innerHTML = ''; $('gcDestinoBuscar').value = '';
+    mostrarGcDestino();
+}
+
+function mostrarGcDestino() {
+    const d = gcDestino;
+    $('gcDestinoSel').classList.toggle('d-none', !d);
+    if (!d) return;
+    const otroDueno = d.creado_por !== gcActual.creado_por;
+    $('gcDestinoSel').innerHTML = `<strong>Cliente correcto:</strong> ${d.id} · ${esc(d.nombre)} <span class="text-muted">(${esc(d.dpi || d.nit || 'sin DPI/NIT')} · ${esc(nombreUsuario(d.creado_por) || 'sin dueño')})</span>
+        <div class="small">${gcTextoMov(d)}</div>`
+        + (otroDueno ? `<div class="small text-warning-emphasis mt-1"><i class="bi bi-exclamation-triangle"></i> Tiene otro vendedor dueño: los pagos sin envío de ${esc(gcActual.nombre)} pasarán a contar para ${esc(nombreUsuario(d.creado_por) || 'nadie')}.</div>` : '');
+}
+
+function confirmarGc() {
+    const c = gcActual, motivo = $('gcMotivo').value.trim();
+    if (!c) return;
+    if (gcModo === 'unir' && !gcDestino) { showAlert('Elija el cliente correcto al que pasan los movimientos.', 'warning'); $('gcDestinoBuscar').focus(); return; }
+    if (motivo.length < 5) { showAlert('Escriba el motivo.', 'warning'); $('gcMotivo').focus(); return; }
+    const pregunta = gcModo === 'unir'
+        ? `¿Unir el cliente ${c.id} (${c.nombre}) con ${gcDestino.id} (${gcDestino.nombre})?\n\n${gcTextoMov(c)} pasan a ${gcDestino.nombre}, y el cliente ${c.id} se borra.\n\nMotivo: ${motivo}`
+        : `¿Borrar el cliente ${c.id} (${c.nombre})?\n\nMotivo: ${motivo}`;
+    if (!confirm(pregunta)) return;
+    run(async () => {
+        if (gcModo === 'unir') {
+            const m = ok(await sb.rpc('unir_clientes', { p_origen: c.id, p_destino: gcDestino.id, p_motivo: motivo }));
+            showAlert(`Cliente ${c.id} unido con ${gcDestino.id} (${gcDestino.nombre}): pasaron ${m.ventas} línea(s) de venta, ${m.pagos} pago(s) y ${m.devoluciones} devolución(es).`, 'success');
+        } else {
+            ok(await sb.rpc('eliminar_cliente', { p_cliente: c.id, p_motivo: motivo }));
+            showAlert(`Cliente ${c.id} (${c.nombre}) borrado.`, 'success');
+        }
+        gcModal.hide();
+        cargarGestionClientes();
+    });
+}
+
+function exportGestionClientes() {
+    exportarExcel('Gestion_clientes', 'Clientes', gestionFiltrada().map(c => ({
+        'Código': c.id, 'Nombre': c.nombre, 'Tipo': c.tipo_cliente === 'MAYORISTA' ? 'Mayorista' : 'Minorista', 'DPI': c.dpi, 'NIT': c.nit,
+        'Teléfono': c.telefono, 'Otro teléfono': c.telefono2, 'Correo': c.correo, 'Departamento': c.departamento,
+        'Vendedor dueño': nombreUsuario(c.creado_por), 'Pedidos': c.mov.pedidos, 'Pagos': c.mov.pagos, 'Devoluciones': c.mov.devoluciones,
+        'Saldo': num(c.mov.saldo), 'Última actividad': aFecha(c.mov.ultima_actividad),
+        'Posible duplicado de': gcDup[c.id] ? [...gcDup[c.id]].join(', ') : '',
     })));
 }
 
